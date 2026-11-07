@@ -1,0 +1,21 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+airflow/.venv/
+
+# Local databases and dbt artifacts
+*.duckdb
+*.duckdb.wal
+airflow/dags/support/cwe/dbt/logs/
+airflow/dags/support/cwe/dbt/target/
+airflow/dags/support/cwe/dbt/dbt_packages/
+
+# Local Airflow metadata and generated configuration
+airflow/.airflow-home/

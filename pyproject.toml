@@ -1,0 +1,141 @@
+[project]
+name = "cwe-api-dlt"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Daniel Brumley", email = "dbrumley90@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "dbt-duckdb>=1.11.0",
+    "dlt>=1.30.0",
+    "duckdb>=1.5.5",
+]
+
+[dependency-groups]
+dev = [
+    "nbstripout>=0.9.1",
+    "pre-commit>=4.6.2",
+    "pre-commit-hooks>=6.0.0",
+    "pyright>=1.1.411",
+    "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.16.6",
+    "sqlfluff>=4.3.0",
+    "sqlfluff-templater-dbt>=4.3.0",
+]
+notebooks = [
+    "ipykernel>=7.3.0",
+    "jupyterlab>=4.6.3",
+    "pandas>=3.0.5",
+    "pyarrow>=25.0.1",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+package = false
+
+########## Ruff ##########
+
+[tool.ruff]
+line-length = 88
+extend-exclude = [
+    ".venv",
+    "airflow/.venv",
+    "airflow/.airflow-home",
+    "airflow/dags/support/cwe/dbt/logs",
+    "airflow/dags/support/cwe/dbt/target",
+    "notebooks/.ipynb_checkpoints",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",       # pycodestyle errors
+    "F",       # Pyflakes
+    "I",       # import sorting
+    "B",       # bugbear
+    "UP",      # Python upgrades
+    "SIM",     # simplification
+]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+"airflow/dags/main/**/*.py" = [
+    "E402",    # Allow imports affected by Airflow DAG-loading conventions
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+
+########## pytest ##########
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = [
+    "-ra",
+    "--strict-config",
+    "--strict-markers",
+]
+markers = [
+    "integration: tests requiring external infrastructure",
+    "recovery: failure and recovery behavior",
+]
+
+
+########## Coverage ##########
+
+[tool.coverage.run]
+branch = true
+source = ["src"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]
+
+
+########## Pyright/Pylance ##########
+
+[tool.pyright]
+include = [
+    "airflow/dags/support",
+]
+exclude = [
+    ".venv",
+    "airflow/.venv",
+    "airflow/.airflow-home",
+    "airflow/dags/support/cwe/dbt",
+    "notebooks",
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*",
+]
+extraPaths = ["airflow/dags"]
+venvPath = "."
+venv = ".venv"
+typeCheckingMode = "basic"
+pythonVersion = "3.13"
+reportMissingTypeStubs = "none"
+
+
+########## SQLFluff ##########
+
+[tool.sqlfluff.core]
+dialect = "duckdb"
+templater = "dbt"
+max_line_length = 88
+exclude_rules = [
+    "layout.long_lines",
+]
+
+[tool.sqlfluff.templater.dbt]
+project_dir = "airflow/dags/support/cwe/dbt"
+profiles_dir = "airflow/dags/support/cwe/dbt"

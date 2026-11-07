@@ -1,0 +1,84 @@
+{
+    "editor.formatOnSave": true,
+    "editor.insertSpaces": true,
+    "editor.tabSize": 4,
+    "files.insertFinalNewline": true,
+    "files.trimTrailingWhitespace": true,
+    "makefile.configureOnOpen": false,
+    "dbt.dbtIntegration": "core",
+    // "dbt.dbtPythonPathOverride": "${workspaceFolder}/.venv/bin/python",
+    "dbt.allowListFolders": [
+        "dbt/cwe"
+    ],
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+    "python.envFile": "${workspaceFolder}/.env-dev",
+    "python.terminal.activateEnvironment": true,
+    // "python.analysis.extraPaths": [
+    //     "${workspaceFolder}/dags"
+    // ],
+    "python.testing.pytestEnabled": true,
+    "python.testing.unittestEnabled": false,
+    "python.testing.cwd": "${workspaceFolder}",
+    "python.testing.pytestArgs": [
+        "tests"
+    ],
+    "ruff.configuration": "${workspaceFolder}/pyproject.toml",
+    // "ruff.lint.run": "onSave",
+    "ruff.nativeServer": "on",
+    "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff",
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+            "source.fixAll.ruff": "explicit",
+            "source.organizeImports.ruff": "explicit"
+        }
+    },
+    "files.associations": {
+        "dbt/**/*.sql": "jinja-sql",
+        "dbt/**/*.yml": "jinja-yaml"
+    },
+    "sqlfluff.executablePath": "${workspaceFolder}/.venv/bin/sqlfluff",
+    "sqlfluff.config": "${workspaceFolder}/pyproject.toml",
+    "sqlfluff.workingDirectory": "${workspaceFolder}",
+    "sqlfluff.ignoreLocalConfig": false,
+    "sqlfluff.ignoreParsing": false,
+    "sqlfluff.linter.run": "onSave",
+    "sqlfluff.linter.diagnosticSeverity": "warning",
+    "sqlfluff.linter.lintEntireProject": false,
+    "sqlfluff.format.enabled": true,
+    "sqlfluff.experimental.format.executeInTerminal": true,
+    "sqlfluff.env.customDotEnvFiles": [
+        "${workspaceFolder}/.env-dev"
+    ],
+    "[jinja-sql]": {
+        "editor.defaultFormatter": "sqlfluff.vscode-sqlfluff",
+        "editor.formatOnSave": false
+    },
+    "yaml.validate": true,
+    "yaml.format.enable": true,
+    "[yaml]": {
+        "editor.defaultFormatter": "redhat.vscode-yaml",
+        "editor.formatOnSave": true
+    },
+    "files.exclude": {
+        "**/__pycache__": true,
+        "**/.pytest_cache": true,
+        "**/.ruff_cache": true,
+        "**/.venv": true,
+        "dbt/dbt_packages": true,
+        "dbt/logs": true,
+        "dbt/target": true
+    },
+    "search.exclude": {
+        "**/.venv": true,
+        "dbt/dbt_packages": true,
+        "dbt/logs": true,
+        "dbt/target": true
+    },
+    "files.watcherExclude": {
+        "**/.venv/**": true,
+        "**/dbt/dbt_packages/**": true,
+        "**/dbt/logs/**": true,
+        "**/dbt/target/**": true
+    }
+}

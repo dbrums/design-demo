@@ -1,0 +1,23 @@
+version: 2
+
+sources:
+  - name: cwe
+    schema: landing
+    description: "CWE data source"
+    tables:
+      - name: version
+      - name: category
+        data_tests:
+          - test_actual_versus_expected_counts:
+              arguments:
+                col_expected: total_categories
+      - name: view
+        data_tests:
+          - test_actual_versus_expected_counts:
+              arguments:
+                col_expected: total_views
+      - name: weakness
+        data_tests:
+          - test_actual_versus_expected_counts:
+              arguments:
+                col_expected: total_weaknesses

@@ -1,0 +1,9 @@
+version: 2
+
+models:
+  - name: stg_version
+    description: "Staging model for CWE version information"
+    columns:
+      - name: content_version
+        description: "The version of the CWE data"
+        data_tests: [not_null, unique]
