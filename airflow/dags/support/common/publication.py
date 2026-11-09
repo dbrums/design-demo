@@ -8,9 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
-from support.common.config import OracleSettings
 from support.common.control import ReleaseRepository
-from support.common.oracle import oracle_connection
+from support.common.oracle import OracleSettings, oracle_connection
 from support.common.releases import read_and_verify_manifest
 
 DEFAULT_REPORTING_BATCH_ROWS = 1_000

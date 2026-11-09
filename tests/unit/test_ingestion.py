@@ -2,17 +2,20 @@ from pathlib import Path
 
 import duckdb
 import pytest
-from support.common.artifacts import create_duckdb_snapshot_manifest
 from support.common.durable import durable_store_from_env
 from support.common.ingestion import (
-    _archive_pipeline_state,
     _dataset_table_row_counts,
-    _extract_pipeline_state,
-    _promote_candidate,
     _source_version,
-    _validate_snapshot,
 )
-from support.common.spec import PipelineSpec
+from support.common.runtime import PipelineSpec
+from support.common.snapshot import (
+    ArtifactFile,
+    BatchManifest,
+    DuckDBSnapshot,
+    archive_pipeline_state,
+    extract_pipeline_state,
+    file_sha256sum,
+)
 
 
 def _spec(tmp_path: Path) -> PipelineSpec:
@@ -72,10 +75,12 @@ def test_candidate_is_validated_and_atomically_promoted(tmp_path: Path) -> None:
     with duckdb.connect(str(candidate)) as connection:
         connection.execute("CREATE TABLE data AS SELECT 1 AS id")
         connection.execute("CHECKPOINT")
-    manifest = create_duckdb_snapshot_manifest(
+    state = tmp_path / "state.tar"
+    archive_pipeline_state(tmp_path / "empty-pipelines", state)
+    snapshot = DuckDBSnapshot.create(
         root=tmp_path,
         database_path=candidate,
-        pipeline_state_path=None,
+        state_path=state,
         source_id="source",
         batch_id="batch",
         dlt_version="test",
@@ -83,11 +88,10 @@ def test_candidate_is_validated_and_atomically_promoted(tmp_path: Path) -> None:
         table_row_counts={"data": 1},
     )
 
-    state = tmp_path / "state.tar"
     active_state = tmp_path / "active-state.tar"
-    _validate_snapshot(candidate, state, manifest)
-    _promote_candidate(candidate, active, state, active_state)
-    _validate_snapshot(active, active_state, manifest)
+    snapshot.validate()
+    promoted = snapshot.promote_to(active, active_state)
+    promoted.validate()
 
     assert active.is_file()
     assert not candidate.exists()
@@ -100,9 +104,9 @@ def test_pipeline_state_archive_round_trip(tmp_path: Path) -> None:
     (pipelines / "pipeline" / "schemas" / "raw.json").write_text("schema")
     archive = tmp_path / "pipeline-state.tar"
 
-    _archive_pipeline_state(pipelines, archive)
+    archive_pipeline_state(pipelines, archive)
     restored = tmp_path / "restored"
-    _extract_pipeline_state(archive, restored)
+    extract_pipeline_state(archive, restored)
 
     assert (restored / "pipeline" / "state.json").read_text() == '{"version": 2}'
     assert (restored / "pipeline" / "schemas" / "raw.json").read_text() == "schema"
@@ -110,17 +114,37 @@ def test_pipeline_state_archive_round_trip(tmp_path: Path) -> None:
 
 def test_promotion_removes_state_not_present_in_legacy_snapshot(tmp_path: Path) -> None:
     candidate = tmp_path / "candidate.duckdb"
-    candidate.write_bytes(b"candidate")
+    with duckdb.connect(str(candidate)) as connection:
+        connection.execute("CREATE TABLE data AS SELECT 1 AS id")
+        connection.execute("CHECKPOINT")
     active = tmp_path / "active.duckdb"
     active_state = tmp_path / "active-state.tar"
     active_state.write_bytes(b"stale state")
-
-    _promote_candidate(
-        candidate,
-        active,
-        tmp_path / "missing-state.tar",
-        active_state,
+    manifest = BatchManifest(
+        format_version=2,
+        source_id="source",
+        batch_id="batch",
+        created_at="2026-01-01T00:00:00+00:00",
+        dlt_version="test",
+        source_version=None,
+        record_count=0,
+        payload_checksum=file_sha256sum(candidate),
+        schema=None,
+        files=(
+            ArtifactFile(
+                path="candidate.duckdb",
+                role="__duckdb_snapshot__",
+                size_bytes=candidate.stat().st_size,
+                sha256=file_sha256sum(candidate),
+            ),
+        ),
+        artifact_type="duckdb",
     )
 
-    assert active.read_bytes() == b"candidate"
+    DuckDBSnapshot(manifest, candidate, tmp_path / "missing-state.tar").promote_to(
+        active, active_state
+    )
+
+    with duckdb.connect(str(active), read_only=True) as connection:
+        assert connection.execute("SELECT id FROM data").fetchone() == (1,)
     assert not active_state.exists()

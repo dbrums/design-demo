@@ -25,7 +25,7 @@ def build_class_c_pipeline(
         sys.path.insert(0, dags_path)
 
         from support.common.ingestion import capture_and_accept_class_c
-        from support.common.spec import PipelineSpec
+        from support.common.runtime import PipelineSpec
 
         return capture_and_accept_class_c(
             PipelineSpec.from_dict(pipeline_spec), airflow_run_id
@@ -43,7 +43,7 @@ def build_class_c_pipeline(
         sys.path.insert(0, dags_path)
 
         from support.common.releases import prepare_release as prepare
-        from support.common.spec import PipelineSpec
+        from support.common.runtime import PipelineSpec
 
         if accepted["status"] != "ACCEPTED":
             raise RuntimeError("Source must be ACCEPTED before preparing a release")
@@ -110,7 +110,7 @@ def build_class_c_pipeline(
         sys.path.insert(0, dags_path)
 
         from support.common.releases import create_release
-        from support.common.spec import PipelineSpec
+        from support.common.runtime import PipelineSpec
 
         return create_release(
             PipelineSpec.from_dict(pipeline_spec),

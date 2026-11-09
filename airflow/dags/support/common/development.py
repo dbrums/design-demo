@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from support.common.execution import execute_ingest, load_ingest_callable
+from support.common.runtime import execute_ingest, load_ingest_callable
 
 
 def run_ingest_directly_to_duckdb(

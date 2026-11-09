@@ -5,7 +5,7 @@ import dlt
 import duckdb
 import pytest
 from support.common.development import run_ingest_directly_to_duckdb
-from support.common.execution import execute_ingest
+from support.common.runtime import execute_ingest
 
 
 def development_ingest(*, database_path: Path, pipelines_dir: Path) -> None:

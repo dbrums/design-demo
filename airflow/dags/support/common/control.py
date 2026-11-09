@@ -6,11 +6,23 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import oracledb
-from support.common.class_c import validate_source_transition
 from support.common.oracle import lob_value
 
 if TYPE_CHECKING:
     from oracledb import Connection
+
+
+SOURCE_TRANSITIONS = {
+    "CAPTURED": {"LOADED", "FAILED"},
+    "LOADED": {"ACCEPTED", "FAILED"},
+    "ACCEPTED": set(),
+    "FAILED": {"CAPTURED"},
+}
+
+
+def _validate_source_transition(current: str, target: str) -> None:
+    if target not in SOURCE_TRANSITIONS.get(current, set()):
+        raise ValueError(f"Invalid source checkpoint transition: {current} -> {target}")
 
 
 @dataclass(frozen=True)
@@ -161,7 +173,7 @@ class SourceCheckpointRepository:
         current_status: str,
         target_status: str,
     ) -> SourceCheckpoint:
-        validate_source_transition(current_status, target_status)
+        _validate_source_transition(current_status, target_status)
         cursor = self.connection.cursor()
         cursor.execute(
             """

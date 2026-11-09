@@ -1,12 +1,12 @@
 import pytest
-from support.common.artifacts import (
+from support.common.snapshot import (
     BatchManifest,
-    create_duckdb_snapshot_manifest,
+    DuckDBSnapshot,
     safe_artifact_path,
 )
 
 
-def test_artifact_path_rejects_directory_traversal(tmp_path) -> None:
+def test_snapshot_path_rejects_directory_traversal(tmp_path) -> None:
     with pytest.raises(ValueError, match="Unsafe artifact path"):
         safe_artifact_path(tmp_path, "../secret")
 
@@ -17,16 +17,17 @@ def test_duckdb_snapshot_manifest_describes_complete_database(tmp_path) -> None:
     state = tmp_path / "pipeline-state.tar"
     state.write_bytes(b"native dlt state")
 
-    manifest = create_duckdb_snapshot_manifest(
+    snapshot = DuckDBSnapshot.create(
         root=tmp_path,
         database_path=database,
-        pipeline_state_path=state,
+        state_path=state,
         source_id="source",
         batch_id="batch",
         dlt_version="test",
         source_version="1.0",
         table_row_counts={"first": 2, "second": 3},
     )
+    manifest = snapshot.manifest
 
     assert manifest.artifact_type == "duckdb"
     assert manifest.record_count == 5
