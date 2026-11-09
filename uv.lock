@@ -613,6 +613,7 @@ dependencies = [
     { name = "dlt" },
     { name = "duckdb" },
     { name = "oracledb" },
+    { name = "pandas" },
 ]
 
 [package.dev-dependencies]
@@ -628,7 +629,6 @@ dev = [
 notebooks = [
     { name = "ipykernel" },
     { name = "jupyterlab" },
-    { name = "pandas" },
     { name = "pyarrow" },
 ]
 
@@ -638,6 +638,7 @@ requires-dist = [
     { name = "dlt", specifier = ">=1.30.0" },
     { name = "duckdb", specifier = ">=1.5.5" },
     { name = "oracledb", specifier = ">=3.4.1" },
+    { name = "pandas", specifier = ">=3.0.5" },
 ]
 
 [package.metadata.requires-dev]
@@ -653,7 +654,6 @@ dev = [
 notebooks = [
     { name = "ipykernel", specifier = ">=7.3.0" },
     { name = "jupyterlab", specifier = ">=4.6.3" },
-    { name = "pandas", specifier = ">=3.0.5" },
     { name = "pyarrow", specifier = ">=25.0.1" },
 ]
 

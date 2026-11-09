@@ -12,6 +12,7 @@ dependencies = [
     "dlt>=1.30.0",
     "duckdb>=1.5.5",
     "oracledb>=3.4.1",
+    "pandas>=3.0.5",
 ]
 
 [dependency-groups]
@@ -27,7 +28,6 @@ dev = [
 notebooks = [
     "ipykernel>=7.3.0",
     "jupyterlab>=4.6.3",
-    "pandas>=3.0.5",
     "pyarrow>=25.0.1",
 ]
 

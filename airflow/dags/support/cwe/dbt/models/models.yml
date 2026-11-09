@@ -30,6 +30,13 @@ models:
 
   - name: weakness
     description: "Final weakness reporting relation published to Oracle."
+  - name: weakness_by_abstraction
+    description: "Pandas model summarizing distinct weaknesses by abstraction."
+    columns:
+      - name: abstraction
+        data_tests: [not_null, unique]
+      - name: weakness_count
+        data_tests: [not_null]
   - name: category
     description: "Final category reporting relation published to Oracle."
   - name: classification_view

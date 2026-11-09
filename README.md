@@ -64,7 +64,8 @@ incremental, and merge pipelines even if the local dlt working directory is lost
 
 The repository uses two independent virtual environments:
 
-- `.venv` contains dlt, dbt, DuckDB, Oracle's Python driver, and development tools.
+- `.venv` contains dlt, dbt, DuckDB, Pandas, Oracle's Python driver, and
+  development tools.
 - `airflow/.venv` contains Airflow only.
 
 Create both from the repository root:
