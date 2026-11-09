@@ -1,0 +1,7 @@
+selectors:
+  - name: cwe_reporting
+    description: "The complete CWE reporting product and its tests"
+    definition:
+      method: tag
+      value: cwe_reporting
+      indirect_selection: eager

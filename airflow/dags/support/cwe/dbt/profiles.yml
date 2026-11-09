@@ -4,5 +4,5 @@ cwe:
     dev:
       type: duckdb
       path: "{{ env_var('DUCKDB_PATH') }}"
-      schema: staging
-      threads: 4
+      schema: main
+      threads: 1

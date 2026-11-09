@@ -14,4 +14,10 @@ clean-targets: ["target", "dbt_packages"]
 
 models:
   cwe_project:
-    +materialized: table
+    +tags: ["cwe_reporting"]
+    staging:
+      +schema: staging
+      +materialized: view
+    reporting:
+      +schema: reporting
+      +materialized: table

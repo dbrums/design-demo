@@ -1,0 +1,22 @@
+services:
+  oracle:
+    image: gvenzl/oracle-free:23.26.3-slim-faststart
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_SYS_PASSWORD:?set ORACLE_SYS_PASSWORD in .env}
+      ORACLE_CONTROL_PASSWORD: ${ORACLE_CONTROL_PASSWORD:?set ORACLE_CONTROL_PASSWORD in .env}
+      ORACLE_LANDING_PASSWORD: ${ORACLE_LANDING_PASSWORD:?set ORACLE_LANDING_PASSWORD in .env}
+      ORACLE_REPORTING_PASSWORD: ${ORACLE_REPORTING_PASSWORD:?set ORACLE_REPORTING_PASSWORD in .env}
+    ports:
+      - "${ORACLE_PORT:-1521}:1521"
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      - ./oracle/init:/container-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+volumes:
+  oracle-data:

@@ -1,15 +1,9 @@
-Welcome to your new dbt project!
+# CWE reporting dbt project
 
-### Using the starter project
+This project transforms the `raw` tables produced by
+`support.cwe.ingest:run_ingest` into the `reporting` schema. The
+`cwe_reporting` selector builds and tests the complete reporting product.
 
-Try running the following commands:
-- dbt run
-- dbt test
-
-
-### Resources:
-- Learn more about dbt [in the docs](https://docs.getdbt.com/docs/introduction)
-- Check out [Discourse](https://discourse.getdbt.com/) for commonly asked questions and answers
-- Join the [chat](https://community.getdbt.com/) on Slack for live discussions and support
-- Find [dbt events](https://events.getdbt.com) near you
-- Check out [the blog](https://blog.getdbt.com/) for the latest news on dbt's development and best practices
+From the repository root, use `make dev-pipeline` for a source-to-reporting
+development run, or `make dbt-parse`, `make dbt-run`, and `make dbt-test` for
+individual dbt operations. `DUCKDB_PATH` selects the DuckDB file.

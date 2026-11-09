@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from pathlib import Path
 from typing import Any
 
 import dlt
@@ -5,8 +8,9 @@ from dlt.sources.rest_api import rest_api_resources
 from dlt.sources.rest_api.typing import RESTAPIConfig
 
 
-@dlt.source(name="cwe_rest_api")
-def cwe_rest_api_source() -> Any:
+@dlt.source(name="cwe_api")
+def cwe_source() -> Any:
+    """Return the current CWE version as four ordinary dlt resources."""
     config: RESTAPIConfig = {
         "client": {
             "base_url": "https://cwe-api.mitre.org/api/v1/cwe/",
@@ -44,11 +48,12 @@ def cwe_rest_api_source() -> Any:
     yield from rest_api_resources(config)
 
 
-def run_pipeline(database_path: str) -> None:
+def run_ingest(*, database_path: str | Path, pipelines_dir: str | Path) -> Any:
+    """Load CWE into the supplied DuckDB using the source's native dlt settings."""
     pipeline = dlt.pipeline(
-        pipeline_name="cwe",
-        destination=dlt.destinations.duckdb(database_path),
-        dataset_name="landing",
+        pipeline_name="cwe_api",
+        pipelines_dir=str(pipelines_dir),
+        destination=dlt.destinations.duckdb(str(database_path)),
+        dataset_name="raw",
     )
-
-    pipeline.run(cwe_rest_api_source())
+    return pipeline.run(cwe_source())

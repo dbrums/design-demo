@@ -2,8 +2,37 @@ version: 2
 
 models:
   - name: stg_version
-    description: "Staging model for CWE version information"
+    description: "The single accepted CWE source version."
     columns:
       - name: content_version
-        description: "The version of the CWE data"
         data_tests: [not_null, unique]
+
+  - name: stg_weakness
+    columns:
+      - name: id
+        data_tests: [not_null, unique]
+      - name: name
+        data_tests: [not_null]
+
+  - name: stg_category
+    columns:
+      - name: id
+        data_tests: [not_null, unique]
+      - name: name
+        data_tests: [not_null]
+
+  - name: stg_view
+    columns:
+      - name: id
+        data_tests: [not_null, unique]
+      - name: name
+        data_tests: [not_null]
+
+  - name: weakness
+    description: "Final weakness reporting relation published to Oracle."
+  - name: category
+    description: "Final category reporting relation published to Oracle."
+  - name: classification_view
+    description: "Final CWE classification-view reporting relation."
+  - name: version_summary
+    description: "Final CWE release metadata reporting relation."

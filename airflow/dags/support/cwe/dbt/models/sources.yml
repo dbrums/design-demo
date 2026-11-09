@@ -2,8 +2,10 @@ version: 2
 
 sources:
   - name: cwe
-    schema: landing
-    description: "CWE data source"
+    schema: raw
+    description: "CWE data loaded natively by dlt into a staged DuckDB snapshot"
+    config:
+      tags: ["cwe_reporting"]
     tables:
       - name: version
       - name: category

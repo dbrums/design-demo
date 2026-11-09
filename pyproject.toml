@@ -1,7 +1,7 @@
 [project]
 name = "cwe-api-dlt"
 version = "0.1.0"
-description = "Add your description here"
+description = "Class C dlt-to-DuckDB pipeline with Oracle durability and reporting"
 readme = "README.md"
 authors = [
     { name = "Daniel Brumley", email = "dbrumley90@gmail.com" }
@@ -11,13 +11,12 @@ dependencies = [
     "dbt-duckdb>=1.11.0",
     "dlt>=1.30.0",
     "duckdb>=1.5.5",
+    "oracledb>=3.4.1",
 ]
 
 [dependency-groups]
 dev = [
     "nbstripout>=0.9.1",
-    "pre-commit>=4.6.2",
-    "pre-commit-hooks>=6.0.0",
     "pyright>=1.1.411",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
@@ -74,7 +73,7 @@ indent-style = "space"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["airflow/dags"]
 addopts = [
     "-ra",
     "--strict-config",
@@ -90,7 +89,7 @@ markers = [
 
 [tool.coverage.run]
 branch = true
-source = ["src"]
+source = ["airflow/dags/support"]
 
 [tool.coverage.report]
 show_missing = true

@@ -1,17 +1,17 @@
 {% test test_actual_versus_expected_counts(model, col_expected) %}
-    {% set sql_statement %}
-    select {{ col_expected }} from {{ source('cwe', 'version') }}
-    {% endset %}
-
-    {% set expected_count = dbt_utils.get_single_value(sql_statement, default=-1) %}
-
     with actual as (
         select count(*) as actual_count from {{ model }}
+    ),
+    expected as (
+        select coalesce(max({{ col_expected }}), -1) as expected_count
+        from {{ source('cwe', 'version') }}
     )
     select
-        *
+        actual.actual_count,
+        expected.expected_count
     from
         actual
+    cross join expected
     where
-        actual_count != {{ expected_count }}
+        actual.actual_count != expected.expected_count
 {% endtest %}

@@ -1,6 +1,8 @@
 # Python-generated files
 __pycache__/
 *.py[oc]
+.coverage
+coverage.xml
 build/
 dist/
 wheels/
@@ -13,9 +15,13 @@ airflow/.venv/
 # Local databases and dbt artifacts
 *.duckdb
 *.duckdb.wal
+runtime/
 airflow/dags/support/cwe/dbt/logs/
 airflow/dags/support/cwe/dbt/target/
 airflow/dags/support/cwe/dbt/dbt_packages/
 
 # Local Airflow metadata and generated configuration
 airflow/.airflow-home/
+
+# Local credentials
+.env
