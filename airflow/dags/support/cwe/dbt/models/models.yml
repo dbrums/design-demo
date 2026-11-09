@@ -35,4 +35,4 @@ models:
   - name: classification_view
     description: "Final CWE classification-view reporting relation."
   - name: version_summary
-    description: "Final CWE release metadata reporting relation."
+    description: "Final CWE version metadata reporting relation."

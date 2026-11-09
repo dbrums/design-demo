@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 from typing import Any
 
@@ -57,3 +58,18 @@ def run_ingest(*, database_path: str | Path, pipelines_dir: str | Path) -> Any:
         dataset_name="raw",
     )
     return pipeline.run(cwe_source())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Load CWE into a local DuckDB file")
+    parser.add_argument("--database", type=Path, default=Path("cwe.duckdb"))
+    parser.add_argument("--pipelines-dir", type=Path, default=Path(".dlt-pipelines"))
+    arguments = parser.parse_args()
+    run_ingest(
+        database_path=arguments.database,
+        pipelines_dir=arguments.pipelines_dir,
+    )
+
+
+if __name__ == "__main__":
+    main()

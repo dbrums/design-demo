@@ -4,13 +4,9 @@ UV_ENV_FILE := $(if $(wildcard .env),--env-file .env,)
 DBT_PROJECT_DIR := airflow/dags/support/cwe/dbt
 DBT_PROFILES_DIR ?= $(DBT_PROJECT_DIR)
 DBT_TARGET ?= dev
-AIRFLOW_DUCKDB_PATH ?= $(abspath runtime/build/cwe.duckdb)
-CWE_SOURCE_DATABASE ?= $(abspath runtime/source/cwe.duckdb)
-CWE_PIPELINE_STATE ?= $(abspath runtime/dlt-state/cwe.tar)
-DEV_INGEST_CALLABLE ?= support.cwe.ingest:run_ingest
-DEV_DBT_SELECTOR ?= cwe_reporting
-DEV_DUCKDB_PATH ?= $(abspath runtime/build/cwe-development.duckdb)
-DUCKDB_PATH ?= $(DEV_DUCKDB_PATH)
+CWE_DATABASE ?= $(abspath runtime/cwe.duckdb)
+CWE_PIPELINES_DIR ?= $(abspath runtime/dlt-pipelines)
+DUCKDB_PATH ?= $(CWE_DATABASE)
 
 AIRFLOW_PROJECT_DIR := airflow
 AIRFLOW_HOME := $(abspath airflow/.airflow-home)
@@ -21,10 +17,8 @@ AIRFLOW_ENV := \
 	AIRFLOW__CORE__LOAD_EXAMPLES=False \
 	CWE_PROJECT_ROOT=$(abspath .) \
 	CWE_VENV=$(abspath .venv) \
-	CWE_SOURCE_DATABASE=$(CWE_SOURCE_DATABASE) \
-	CWE_DATABASE=$(AIRFLOW_DUCKDB_PATH) \
-	CWE_PIPELINE_STATE=$(CWE_PIPELINE_STATE) \
-	CWE_RELEASES_ROOT=$(abspath runtime/releases)
+	CWE_DATABASE=$(CWE_DATABASE) \
+	CWE_PIPELINES_DIR=$(CWE_PIPELINES_DIR)
 
 PYTEST_PATHS := tests
 SQLFLUFF_PATHS := \
@@ -38,7 +32,6 @@ SQLFLUFF_PATHS := \
 	format lint lint-python lint-sql \
 	typecheck test test-unit test-dags coverage \
 	dbt-parse dbt-test dbt-run dbt-format \
-	dev-pipeline \
 	airflow-up airflow-password airflow-dags \
 	oracle-up oracle-down oracle-logs oracle-status oracle-migrate \
 	check ci
@@ -54,11 +47,8 @@ setup-airflow:
 
 setup-runtime:
 	mkdir -p \
-		$(dir $(AIRFLOW_DUCKDB_PATH)) \
-		$(dir $(CWE_SOURCE_DATABASE)) \
-		$(dir $(CWE_PIPELINE_STATE)) \
-		$(dir $(DEV_DUCKDB_PATH)) \
-		$(abspath runtime/releases)
+		$(dir $(CWE_DATABASE)) \
+		$(CWE_PIPELINES_DIR)
 
 oracle-up:
 	docker compose up -d --wait oracle
@@ -74,7 +64,7 @@ oracle-status:
 
 oracle-migrate:
 	docker compose exec -T oracle sqlplus -s / as sysdba \
-		< oracle/init/migrations/001-state-and-release-integrity.sql
+		< oracle/init/migrations/001-create-duckdb-backups.sql
 
 airflow-up: setup-airflow
 	$(AIRFLOW_ENV) $(UV) run --project $(AIRFLOW_PROJECT_DIR) \
@@ -139,17 +129,6 @@ dbt-run: setup-runtime
 
 dbt-format:
 	DUCKDB_PATH=$(DUCKDB_PATH) $(UV) run sqlfluff fix $(SQLFLUFF_PATHS)
-
-dev-pipeline: setup-runtime
-	PYTHONPATH=$(abspath airflow/dags) $(UV) run python \
-		-m support.common.development \
-		--ingest $(DEV_INGEST_CALLABLE) \
-		--database $(DEV_DUCKDB_PATH) \
-		--pipelines-dir $(abspath runtime/dlt-development) \
-		--dbt-project $(DBT_PROJECT_DIR) \
-		--dbt-selector $(DEV_DBT_SELECTOR) \
-		--dbt-target $(DBT_TARGET) \
-		--dbt-executable $(abspath .venv/bin/dbt)
 
 test-dags: setup-airflow
 	$(AIRFLOW_ENV) $(UV) run --project $(AIRFLOW_PROJECT_DIR) \

@@ -3,7 +3,7 @@ version: 2
 sources:
   - name: cwe
     schema: raw
-    description: "CWE data loaded natively by dlt into a staged DuckDB snapshot"
+    description: "CWE data loaded natively by dlt into DuckDB"
     config:
       tags: ["cwe_reporting"]
     tables:
