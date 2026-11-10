@@ -3,7 +3,7 @@
 This repository demonstrates a deliberately simple sequential pipeline:
 
 ```text
-CWE API -> dlt -> DuckDB -> Oracle backup
+CWE API -> dlt -> DuckDB -> backup store (Oracle or filesystem/NFS)
                      |
                      +-> dbt -> DuckDB reporting schema -> Oracle reporting tables
 ```
@@ -11,7 +11,7 @@ CWE API -> dlt -> DuckDB -> Oracle backup
 The production DAG has four tasks:
 
 1. Run the pipeline-owned dlt entrypoint directly against one persistent DuckDB.
-2. Stream the complete DuckDB file into Oracle durable storage.
+2. Save the complete DuckDB file through the configured durable backup store.
 3. Run `dbt build` against the same DuckDB.
 4. Replace the Oracle reporting tables in one transaction.
 
@@ -28,7 +28,8 @@ airflow/dags/
 └── support/
     ├── common/
     │   ├── airflow_tasks.py     # reusable task chain
-    │   ├── backup.py            # whole-file Oracle backup and restore
+    │   ├── backup.py            # DuckDB snapshot creation and validation
+    │   ├── backup_store.py      # Oracle and filesystem/NFS persistence
     │   ├── ingestion.py         # invokes a pipeline-owned dlt entrypoint
     │   ├── oracle.py            # Oracle settings and connections
     │   └── reporting.py         # transactional reporting refresh
@@ -40,8 +41,9 @@ runtime/cwe.duckdb               # pipeline DuckDB file (ignored)
 runtime/dlt-pipelines/           # local dlt working directory (ignored)
 ```
 
-The `landing.duckdb_backup` table retains complete DuckDB files keyed by source and
-Airflow run ID. The `reporting` schema contains the current reporting tables.
+By default, the `landing.duckdb_backup` table retains complete DuckDB files keyed by
+source and Airflow run ID. The `reporting` schema contains the current reporting
+tables.
 
 ## Pipeline developer contract
 
@@ -92,11 +94,30 @@ make airflow-up
 
 Open <http://localhost:8080>, sign in as `admin`, and trigger `cwe_ingest`.
 
-The ingest task restores the newest Oracle backup only when the local DuckDB file is
-missing. After dlt succeeds, the backup task checkpoints and uploads the complete file.
-The dbt task then transforms that same file. Finally, reporting publication performs
-all deletes and inserts in one Oracle transaction; readers continue seeing the prior
-committed data if publication fails.
+The ingest task restores the newest configured backup only when the local DuckDB file
+is missing. After dlt succeeds, the backup task checkpoints and saves the complete
+file. The dbt task then transforms that same file. Finally, reporting publication
+performs all deletes and inserts in one Oracle transaction; readers continue seeing
+the prior committed data if publication fails.
+
+### Backup stores
+
+Oracle remains the default backup store:
+
+```text
+BACKUP_STORE=oracle
+```
+
+For a local directory or mounted NFS share, configure:
+
+```text
+BACKUP_STORE=filesystem
+BACKUP_FILESYSTEM_ROOT=/mnt/durable-backups
+```
+
+The filesystem store writes each snapshot under a source-specific directory and
+atomically updates `latest.json` only after the snapshot and metadata are durable.
+DuckDB checkpointing and validation remain independent of the selected store.
 
 ### Existing local Oracle volumes
 
@@ -130,7 +151,8 @@ These commands do not back up to Oracle or publish reporting data.
 ## Recovery and accepted tradeoffs
 
 - Every successful backup is retained; no automatic retention policy is implemented.
-- If the local DuckDB is deleted, the next DAG run restores the newest Oracle backup.
+- If the local DuckDB is deleted, the next DAG run restores the newest configured
+  backup.
 - A machine failure after dlt completes but before backup finishes can lose that run.
 - A failed dlt run relies on dlt's normal retry behavior. For an explicit rollback, an
   operator may remove both the local database and its dlt working directory; the next
