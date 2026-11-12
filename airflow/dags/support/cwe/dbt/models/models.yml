@@ -1,6 +1,9 @@
 version: 2
 
 models:
+  - name: current_cwe_load
+    description: "Ephemeral selector for the newest completed dlt load."
+
   - name: stg_version
     description: "The single accepted CWE source version."
     columns:

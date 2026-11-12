@@ -1,76 +1,143 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-import dlt
-import duckdb
 import pytest
+import sqlalchemy as sa
+from dlt.common.destination.capabilities import DestinationCapabilitiesContext
 from support.common import ingestion
 
 
-def test_ingest_uses_pipeline_owned_merge_configuration(
-    tmp_path: Path, monkeypatch
+class FakeEngine:
+    def __init__(self) -> None:
+        self.disposed = False
+
+    def dispose(self) -> None:
+        self.disposed = True
+
+
+def test_ingest_supplies_oracle_destination_to_pipeline_entrypoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    database_path = tmp_path / "pipeline.duckdb"
-    pipelines_dir = tmp_path / "pipelines"
-    monkeypatch.setattr(ingestion, "restore_latest_if_missing", lambda *_: False)
+    engine = FakeEngine()
+    destination = object()
+    received: dict[str, object] = {}
 
-    def merge_ingest(rows):  # type: ignore[no-untyped-def]
-        def run(*, database_path: Path, pipelines_dir: Path) -> None:
-            pipeline = dlt.pipeline(
-                pipeline_name="test_merge",
-                pipelines_dir=str(pipelines_dir),
-                destination=dlt.destinations.duckdb(str(database_path)),
-                dataset_name="raw",
-            )
-            pipeline.run(
-                dlt.resource(
-                    rows,
-                    name="record",
-                    write_disposition="merge",
-                    primary_key="id",
-                )
-            )
-
-        return run
-
-    first = merge_ingest([{"id": 1, "value": "old"}])
-    monkeypatch.setattr(ingestion, "_load_callable", lambda _: first)
-    ingestion.run_ingest(
-        source_id="test",
-        ingest_callable="unused:first",
-        database_path=database_path,
-        pipelines_dir=pipelines_dir,
+    monkeypatch.setattr(
+        ingestion.OracleSettings,
+        "from_env",
+        lambda: SimpleNamespace(service_name="service"),
+    )
+    monkeypatch.setattr(ingestion, "_oracle_engine", lambda _: engine)
+    monkeypatch.setattr(
+        ingestion, "_sqlalchemy_destination", lambda supplied: destination
     )
 
-    second = merge_ingest([{"id": 1, "value": "new"}, {"id": 2, "value": "added"}])
-    monkeypatch.setattr(ingestion, "_load_callable", lambda _: second)
-    ingestion.run_ingest(
-        source_id="test",
-        ingest_callable="unused:second",
-        database_path=database_path,
-        pipelines_dir=pipelines_dir,
+    def ingest_entrypoint(**kwargs: object) -> str:
+        received.update(kwargs)
+        return "loaded"
+
+    monkeypatch.setattr(ingestion, "_load_callable", lambda _: ingest_entrypoint)
+
+    result = ingestion.run_ingest(
+        ingest_callable="unused:ingest",
+        pipelines_dir=tmp_path / "pipelines",
+        dataset_name="landing",
     )
 
-    with duckdb.connect(str(database_path), read_only=True) as connection:
-        rows = connection.execute(
-            "SELECT id, value FROM raw.record ORDER BY id"
-        ).fetchall()
-    assert rows == [(1, "new"), (2, "added")]
+    assert result == "loaded"
+    assert received == {
+        "destination": destination,
+        "dataset_name": "landing",
+        "pipelines_dir": tmp_path / "pipelines",
+    }
+    assert engine.disposed
 
 
-def test_failed_dlt_jobs_fail_the_ingest_task(tmp_path: Path, monkeypatch) -> None:
-    database_path = tmp_path / "failed.duckdb"
-    monkeypatch.setattr(ingestion, "restore_latest_if_missing", lambda *_: False)
+def test_failed_dlt_jobs_fail_the_ingest_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = FakeEngine()
+    monkeypatch.setattr(
+        ingestion.OracleSettings,
+        "from_env",
+        lambda: SimpleNamespace(service_name="service"),
+    )
+    monkeypatch.setattr(ingestion, "_oracle_engine", lambda _: engine)
+    monkeypatch.setattr(
+        ingestion, "_sqlalchemy_destination", lambda supplied: object()
+    )
+    monkeypatch.setattr(
+        ingestion,
+        "_load_callable",
+        lambda _: lambda **__: SimpleNamespace(has_failed_jobs=True),
+    )
 
-    def failed_ingest(*, database_path: Path, pipelines_dir: Path):  # type: ignore[no-untyped-def]
-        database_path.touch()
-        return SimpleNamespace(has_failed_jobs=True)
-
-    monkeypatch.setattr(ingestion, "_load_callable", lambda _: failed_ingest)
     with pytest.raises(RuntimeError, match="failed load jobs"):
         ingestion.run_ingest(
-            source_id="test",
             ingest_callable="unused:failed",
-            database_path=database_path,
             pipelines_dir=tmp_path / "pipelines",
         )
+
+    assert engine.disposed
+
+
+def test_sqlalchemy_destination_derives_database_from_oracle_service_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = sa.create_engine(
+        sa.URL.create(
+            "oracle+oracledb",
+            username="landing",
+            password="secret",
+            host="oracle",
+            port=1521,
+            query={"service_name": "FREEPDB1"},
+        )
+    )
+    captured: dict[str, object] = {}
+
+    def destination(credentials: object, **kwargs: object) -> object:
+        captured["credentials"] = credentials
+        return object()
+
+    monkeypatch.setattr(ingestion.dlt.destinations, "sqlalchemy", destination)
+
+    ingestion._sqlalchemy_destination(engine)
+
+    credentials = captured["credentials"]
+    assert isinstance(credentials, ingestion.SqlalchemyCredentials)
+    assert credentials.database == "FREEPDB1"
+    engine.dispose()
+
+
+def test_oracle_type_mapper_only_bounds_internal_lookup_fields() -> None:
+    mapper = ingestion.OracleTypeMapper(
+        DestinationCapabilitiesContext.generic_capabilities()
+    )
+
+    load_id = mapper.db_type_from_text_type(
+        {
+            "name": "_dlt_load_id",
+            "data_type": "text",
+            "nullable": False,
+            "precision": 64,
+        },
+        {"name": "weakness", "columns": {}},
+    )
+    pipeline_name = mapper.db_type_from_text_type(
+        {"name": "pipeline_name", "data_type": "text", "nullable": False},
+        {"name": "_dlt_pipeline_state", "columns": {}},
+    )
+    state = mapper.db_type_from_text_type(
+        {"name": "state", "data_type": "text", "nullable": False},
+        {"name": "_dlt_pipeline_state", "columns": {}},
+    )
+    description = mapper.db_type_from_text_type(
+        {"name": "description", "data_type": "text", "nullable": True},
+        {"name": "weakness", "columns": {}},
+    )
+
+    assert isinstance(load_id, sa.String) and load_id.length == 64
+    assert isinstance(pipeline_name, sa.String) and pipeline_name.length == 4_000
+    assert isinstance(state, sa.Text) and state.length is None
+    assert isinstance(description, sa.Text) and description.length is None

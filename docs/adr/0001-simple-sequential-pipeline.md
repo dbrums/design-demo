@@ -6,22 +6,25 @@ Accepted.
 
 ## Decision
 
-The pipeline runs dlt directly against one persistent DuckDB, backs up the complete
-database to Oracle, runs dbt against that database, and transactionally replaces the
-Oracle reporting tables.
+The pipeline appends immutable source loads to Oracle, uses DuckDB and dbt as a
+rebuildable transformation workspace, and transactionally replaces the Oracle
+reporting tables.
 
 Airflow is the workflow control plane. The POC does not maintain its own source or
-release state machines, immutable local releases, manifests, activation pointers, or
-automatic rollback. Only one DAG run writes a pipeline's DuckDB at a time.
+release state machines, custom load manifests, activation pointers, or automatic
+rollback. Only one DAG run transforms and publishes a pipeline at a time.
 
-The complete DuckDB is the durable artifact. It includes dlt's destination state and
-schemas. Local dlt working files are not separately archived.
+Oracle landing is the durable artifact. dlt's `_dlt_load_id` and `_dlt_loads` metadata
+distinguish completed packages from partial loads. dbt selects completed landing data
+and materializes it locally in DuckDB.
 
 ## Consequences
 
 The implementation is small and the pipeline-specific dlt and dbt code remain ordinary.
-Oracle backup and reporting publication are reusable across pipelines.
+Oracle destination construction and reporting publication are reusable across
+pipelines. DuckDB can be deleted and rebuilt from Oracle.
 
-There is a durability window between source extraction and completion of the Oracle
-backup. Reporting releases cannot be selected or rolled back. Those capabilities may be
-added later if production evidence justifies their operational cost.
+Landing history grows until a retention policy removes it. dbt owns the interpretation
+of append, current-snapshot, merge, and deletion semantics. Reporting releases cannot
+be selected or rolled back; those capabilities may be added later if production
+evidence justifies their operational cost.

@@ -10,7 +10,7 @@ from airflow.sdk import task
 
 
 def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
-    """Build the standard ingest, backup, transform, and publish task chain."""
+    """Build the standard Oracle ingest, DuckDB transform, and publish chain."""
     project_python = str(Path(spec["project_venv"]) / "bin" / "python")
     dbt_executable = str(Path(spec["project_venv"]) / "bin" / "dbt")
 
@@ -22,22 +22,10 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
         from support.common.ingestion import run_ingest
 
         return run_ingest(
-            source_id=pipeline_spec["source_id"],
             ingest_callable=pipeline_spec["ingest_callable"],
-            database_path=pipeline_spec["database_path"],
             pipelines_dir=pipeline_spec["pipelines_dir"],
+            dataset_name=pipeline_spec["landing_dataset"],
         )
-
-    @task.external_python(python=project_python, expect_airflow=False)
-    def backup(
-        source_id: str, backup_id: str, database_path: str, dags_path: str
-    ) -> dict[str, Any]:
-        import sys
-
-        sys.path.insert(0, dags_path)
-        from support.common.backup import backup_database
-
-        return backup_database(source_id, backup_id, database_path)
 
     @task.bash(
         env={
@@ -68,10 +56,9 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
         return publish_reporting(database_path)
 
     dags_path = str(dags_directory)
-    database = ingest(spec, dags_path)
-    backed_up = backup(spec["source_id"], "{{ run_id }}", database, dags_path)
+    ingested = ingest(spec, dags_path)
     transformed = transform()
-    backed_up >> transformed
+    ingested >> transformed
     published = publish(spec["database_path"], dags_path)
     transformed >> published
     return published

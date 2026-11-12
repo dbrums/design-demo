@@ -2,11 +2,13 @@ version: 2
 
 sources:
   - name: cwe
-    schema: raw
-    description: "CWE data loaded natively by dlt into DuckDB"
+    database: oracle_landing
+    schema: main
+    description: "Immutable CWE snapshots appended by dlt in Oracle"
     config:
       tags: ["cwe_reporting"]
     tables:
+      - name: _dlt_loads
       - name: version
       - name: category
         data_tests:

@@ -17,7 +17,7 @@ models:
     +tags: ["cwe_reporting"]
     staging:
       +schema: staging
-      +materialized: view
+      +materialized: table
     reporting:
       +schema: reporting
       +materialized: table

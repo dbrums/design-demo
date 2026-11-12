@@ -13,13 +13,13 @@ DATABASE = Path(os.environ.get("CWE_DATABASE", PROJECT_ROOT / "runtime" / "cwe.d
 PIPELINES_DIR = Path(
     os.environ.get(
         "CWE_PIPELINES_DIR",
-        PROJECT_ROOT / "runtime" / "dlt-pipelines",
+        PROJECT_ROOT / "runtime" / "dlt-pipelines-oracle",
     )
 )
 
 PIPELINE_SPEC = {
-    "source_id": "cwe_api",
     "ingest_callable": "support.cwe.ingest:run_ingest",
+    "landing_dataset": "landing",
     "dbt_project_dir": str(DAGS_DIR / "support" / "cwe" / "dbt"),
     "dbt_selector": "cwe_reporting",
     "database_path": str(DATABASE),

@@ -12,7 +12,5 @@ GRANT CREATE SESSION, CREATE TABLE TO landing;
 GRANT CREATE SESSION, CREATE TABLE TO reporting;
 GRANT UNLIMITED TABLESPACE TO landing, reporting;
 
-@/container-entrypoint-initdb.d/02-duckdb-backups.ddl
-
 EXIT
 SQL
