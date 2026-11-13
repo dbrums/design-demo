@@ -41,8 +41,17 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
         append_env=True,
         do_xcom_push=False,
     )
-    def transform(load_selection: dict[str, str]) -> str:
-        dbt_vars = shlex.quote(json.dumps(load_selection))
+    def transform(completed_load: dict[str, str]) -> str:
+        dbt_vars = shlex.quote(
+            json.dumps(
+                {
+                    "load_selection": {
+                        "mode": "exact",
+                        **completed_load,
+                    }
+                }
+            )
+        )
         return f"""
             "$DBT_EXECUTABLE" build \
                 --selector "$DBT_SELECTOR" \

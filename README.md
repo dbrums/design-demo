@@ -15,12 +15,14 @@ workspace, and Oracle is only the final reporting layer.
 The production DAG has three sequential tasks:
 
 1. Run the pipeline-owned dlt source against the filesystem destination.
-2. Run `dbt build`; DuckDB reads the newest completed dlt load directly from the
-   landing files and materializes staging and reporting tables.
+2. Run `dbt build`; Airflow supplies the completed load as an exact `load_selection`,
+   and DuckDB reads it directly from the landing files before materializing staging
+   and reporting tables.
 3. Replace the Oracle reporting tables in one transaction.
 
 Airflow supplies task status, retries, and logs. dlt's filesystem `_dlt_loads` files
 identify completed loads, so the POC does not add another ingestion control table.
+Direct dbt runs default to the newest completed load.
 
 ## Repository layout
 
@@ -149,11 +151,11 @@ Oracle.
 ## dbt data flow
 
 The dbt sources use `external_location` expressions that compile to Hive-aware DuckDB
-`read_json_auto` calls over the landing folders. In Airflow, the ingest task passes its
-completed `load_date` and `load_id` to dbt as command-line variables. Staging models
-and source completeness tests compile those values into literal Hive partition
-predicates. A direct dbt invocation without variables uses the `selected_load` macro
-to find the newest `_dlt_loads` marker with `status = 0`.
+`read_json_auto` calls over the landing folders. In Airflow, the transform task wraps
+the ingest task's completed `load_date` and `load_id` in an exact `load_selection` dbt
+variable. Staging models and source completeness tests compile those values into
+literal Hive partition predicates. A direct dbt invocation without `load_selection`
+uses the `selected_load` macro to find the newest `_dlt_loads` marker with `status = 0`.
 
 Each staging model materializes its selected file rows in DuckDB. Downstream reporting
 models query DuckDB tables only. If the DuckDB file is missing, `dbt build` recreates
@@ -186,8 +188,31 @@ uv run dbt build \
   --project-dir airflow/dags/support/cwe/dbt \
   --profiles-dir airflow/dags/support/cwe/dbt \
   --target dev \
-  --vars '{"load_date":"2026-11-12","load_id":"1794526303.842299"}'
+  --vars '{"load_selection":{"mode":"exact","load_date":"2026-11-12","load_id":"1794526303.842299"}}'
 ```
+
+The dbt load-selection macro also supports date ranges, explicit sets of load IDs,
+all retained history, and loads after a high-water mark. For example:
+
+```bash
+# Materialize version rows from an inclusive date range
+uv run dbt run --select stg_version \
+  --project-dir airflow/dags/support/cwe/dbt \
+  --profiles-dir airflow/dags/support/cwe/dbt \
+  --vars '{load_selection: {mode: date_range, start_date: "2026-11-01", end_date: "2026-11-30"}}'
+
+# Materialize version rows after an exclusive dlt load high-water mark
+uv run dbt run --select stg_version \
+  --project-dir airflow/dags/support/cwe/dbt \
+  --profiles-dir airflow/dags/support/cwe/dbt \
+  --vars '{load_selection: {mode: after, load_date: "2026-11-12", load_id: "1794524485.279853"}}'
+```
+
+All selection modes ignore loads without a successful dlt completion marker. The
+current CWE reporting product represents one snapshot, so normal CWE runs should
+continue to use latest or exact selection. Multi-load modes are intended for models
+that explicitly implement history, incremental, or SCD2 semantics. See the dbt
+project README for the complete variable contract.
 
 ## Reporting publication
 

@@ -4,6 +4,8 @@ UV_ENV_FILE := $(if $(wildcard .env),--env-file .env,)
 DBT_PROJECT_DIR := airflow/dags/support/cwe/dbt
 DBT_PROFILES_DIR ?= $(DBT_PROJECT_DIR)
 DBT_TARGET ?= dev
+DBT_VARS ?=
+DBT_VARS_ARG = $(if $(strip $(DBT_VARS)),--vars '$(DBT_VARS)')
 CWE_DATABASE ?= $(abspath runtime/cwe.duckdb)
 CWE_LANDING_URL ?= $(abspath runtime/landing)
 CWE_LANDING_DATASET ?= cwe
@@ -117,21 +119,21 @@ dbt-parse: setup-runtime
 		$(UV) run $(UV_ENV_FILE) dbt parse \
 		--project-dir $(DBT_PROJECT_DIR) \
 		--profiles-dir $(DBT_PROFILES_DIR) \
-		--target $(DBT_TARGET)
+		--target $(DBT_TARGET) $(DBT_VARS_ARG)
 
 dbt-test: setup-runtime
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
 		$(UV) run $(UV_ENV_FILE) dbt test \
 		--project-dir $(DBT_PROJECT_DIR) \
 		--profiles-dir $(DBT_PROFILES_DIR) \
-		--target $(DBT_TARGET)
+		--target $(DBT_TARGET) $(DBT_VARS_ARG)
 
 dbt-run: setup-runtime
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
 		$(UV) run $(UV_ENV_FILE) dbt run \
 		--project-dir $(DBT_PROJECT_DIR) \
 		--profiles-dir $(DBT_PROFILES_DIR) \
-		--target $(DBT_TARGET)
+		--target $(DBT_TARGET) $(DBT_VARS_ARG)
 
 dbt-format:
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
