@@ -1,25 +1,26 @@
 # CWE dlt, DuckDB, dbt, and Oracle POC
 
-This repository demonstrates a simple on-premises landing and transformation flow:
+This repository demonstrates a portable on-premises ELT flow:
 
 ```text
-CWE API -> dlt -> Oracle landing (append-only)
+CWE API -> dlt -> gzip JSONL landing files
                          |
-                         +-> DuckDB/oracle_scanner -> dbt -> DuckDB reporting
-                                                           |
-                                                           +-> Oracle reporting
+                         +-> DuckDB/dbt -> DuckDB reporting -> Oracle reporting
 ```
 
-Oracle landing is the durable source of truth. DuckDB is a rebuildable transformation
-workspace and is not backed up. The production DAG has three sequential tasks:
+The landing filesystem is the durable source of truth. It can be a local directory,
+an NFS mount, or an S3-compatible object store. DuckDB is a rebuildable transformation
+workspace, and Oracle is only the final reporting layer.
 
-1. Run the pipeline-owned dlt source against Oracle landing.
-2. Run `dbt build`; dbt reads the newest completed dlt load from Oracle and
-   materializes staging and reporting tables in DuckDB.
+The production DAG has three sequential tasks:
+
+1. Run the pipeline-owned dlt source against the filesystem destination.
+2. Run `dbt build`; DuckDB reads the newest completed dlt load directly from the
+   landing files and materializes staging and reporting tables.
 3. Replace the Oracle reporting tables in one transaction.
 
-Airflow supplies task status, retries, and logs. dlt's `_dlt_loads` table identifies
-completed loads, so the POC does not add another ingestion control table.
+Airflow supplies task status, retries, and logs. dlt's filesystem `_dlt_loads` files
+identify completed loads, so the POC does not add another ingestion control table.
 
 ## Repository layout
 
@@ -29,15 +30,17 @@ airflow/dags/
 └── support/
     ├── common/
     │   ├── airflow_tasks.py     # reusable task chain
-    │   ├── ingestion.py         # supplies the Oracle dlt destination
-    │   ├── oracle.py            # Oracle settings and connections
+    │   ├── ingestion.py         # supplies the dlt filesystem destination
+    │   ├── oracle.py            # reporting connection settings
     │   └── reporting.py         # transactional reporting refresh
     └── cwe/
         ├── ingest.py            # CWE-specific append-only dlt source
         └── dbt/                 # CWE-specific dbt project
-oracle/init/                     # landing and reporting users
+oracle/init/                     # Oracle reporting user
+reporting_ddl.py                 # read-only Oracle DDL generator
+runtime/landing/cwe/             # local durable landing (ignored)
 runtime/cwe.duckdb               # rebuildable dbt workspace (ignored)
-runtime/dlt-pipelines-oracle/    # Oracle-target dlt working directory (ignored)
+runtime/dlt/cwe_api/             # dlt working state (ignored)
 ```
 
 ## Pipeline developer contract
@@ -46,25 +49,29 @@ A pipeline developer supplies:
 
 1. a normal dlt source and an entrypoint accepting a destination, dataset name, and
    pipeline working directory;
-2. a dbt project that interprets the immutable landing history and produces final
-   models in the DuckDB `reporting` schema; and
+2. a dbt project that interprets the landing history and produces final models in the
+   DuckDB `reporting` schema; and
 3. a small DAG configuration dictionary.
 
-Production landing resources use `write_disposition="append"`. dlt adds a
-`_dlt_load_id` to top-level rows and records completed packages in `_dlt_loads`. dbt
-filters to completed loads and owns snapshot selection, deduplication, or merge logic.
-For CWE, every API response is a complete snapshot, so dbt selects the newest completed
-load.
+Common code constructs the filesystem destination. Pipeline code does not know whether
+landing is local, NFS, or S3-compatible storage.
 
-Common code owns Oracle credentials and destination construction. The CWE source does
-not contain Oracle-specific code.
+For immutable source history, resources use `write_disposition="append"`. dlt adds
+`_dlt_load_id` to top-level rows and writes completed packages under `_dlt_loads`.
+dbt filters rows through those markers and owns snapshot selection, deduplication,
+merge, and deletion semantics. For CWE, every extraction is a complete snapshot, so
+dbt selects the newest completed load.
+
+The plain-file filesystem destination implements `append` and `replace`; `merge` falls
+back to append. Pipelines needing current-state merge behavior implement it in dbt
+staging or adopt a transactional table format such as Delta or Iceberg.
 
 ## Python environments
 
 The repository uses two independent virtual environments:
 
-- `.venv` contains dlt, SQLAlchemy, dbt, DuckDB, Pandas, Oracle's Python driver, and
-  development tools.
+- `.venv` contains dlt filesystem/S3 support, dbt, DuckDB, Pandas, Oracle's Python
+  driver, and development tools.
 - `airflow/.venv` contains Airflow only.
 
 Create both from the repository root:
@@ -80,6 +87,51 @@ Copy the local configuration and choose new passwords before starting Oracle:
 cp .env.example .env
 ```
 
+## Landing storage
+
+Local development defaults to:
+
+```text
+runtime/landing/cwe/
+├── _dlt_loads/
+├── _dlt_pipeline_state/
+├── _dlt_version/
+├── category/
+├── version/
+├── view/
+└── weakness/
+```
+
+Resource data is gzip-compressed JSONL. The default layout is:
+
+```text
+{table_name}/load_date={YYYY}-{MM}-{DD}/load_id={load_id}/{file_id}.{ext}
+```
+
+`load_date` is the UTC load-package date. Both it and `load_id` are Hive partition
+columns, allowing DuckDB to skip unrelated landing partitions when a model supplies
+partition predicates. dlt's internal `_dlt_loads` completion markers retain their
+fixed flat layout; dbt derives their load date from `inserted_at`.
+
+Set the landing root without changing pipeline code:
+
+```bash
+# Local filesystem
+export CWE_LANDING_URL=/var/lib/data-platform/landing
+
+# NFS mounted on the Airflow worker
+export CWE_LANDING_URL=/mnt/enterprise-nfs/landing
+
+# Future S3-compatible storage
+export CWE_LANDING_URL=s3://data-platform/landing
+```
+
+S3 also requires the endpoint and credentials expected by `s3fs`/`fsspec`. DuckDB
+must receive corresponding S3/httpfs settings before dbt reads the same URLs.
+
+The local default is persistent between runs but is not resilient to machine or disk
+loss. Back it up until NFS is available.
+
 ## Run the Airflow pipeline
 
 Start Oracle and Airflow:
@@ -91,52 +143,59 @@ make airflow-up
 
 Open <http://localhost:8080>, sign in as `admin`, and trigger `cwe_ingest`.
 
-The dbt profile installs the community `oracle_scanner` extension. It speaks Oracle's
-network protocol directly, so the host does not need Oracle Instant Client. In a
-restricted environment, mirror and preinstall the version-matched signed extension
-instead of allowing runtime downloads.
-
-An Oracle volume created by an older revision may still contain
-`landing.duckdb_backup`. It is unused and can be left in place. A completely clean local
-database can be recreated with `docker compose down -v` followed by `make oracle-up`.
-The `-v` option permanently deletes the local Oracle volume and all of its data.
+Oracle is required only for the publication task. Ingest and dbt can be run without
+Oracle.
 
 ## dbt data flow
 
-The dbt source points to the attached `oracle_landing.main` catalog; the attachment
-connects as the Oracle `landing` user, so that catalog exposes its schema. The
-ephemeral `current_cwe_load` model selects the newest row in `_dlt_loads` with
-`status = 0`. Source completeness tests and staging models reuse that selector as an
-inline CTE; it is not persisted as a DuckDB table. Each staging model materializes its
-selected Oracle rows locally, so downstream reporting models query DuckDB only.
+The dbt sources use `external_location` expressions that compile to Hive-aware DuckDB
+`read_json_auto` calls over the landing folders. In Airflow, the ingest task passes its
+completed `load_date` and `load_id` to dbt as command-line variables. Staging models
+and source completeness tests compile those values into literal Hive partition
+predicates. A direct dbt invocation without variables uses the `selected_load` macro
+to find the newest `_dlt_loads` marker with `status = 0`.
 
-If the DuckDB file is missing, `dbt build` recreates it from Oracle landing. A failed
-dlt package may leave partial Oracle rows, but those rows are ignored because their
-load ID is not recorded as completed in `_dlt_loads`.
+Each staging model materializes its selected file rows in DuckDB. Downstream reporting
+models query DuckDB tables only. If the DuckDB file is missing, `dbt build` recreates
+it from landing.
 
-## Run the dlt source directly
+## Run ingest and dbt directly
 
-For fast source development, run the same CWE source directly against a local DuckDB:
+Run the same CWE source against local file landing:
 
 ```bash
 PYTHONPATH=airflow/dags uv run python airflow/dags/support/cwe/ingest.py \
-  --database runtime/cwe.duckdb \
-  --pipelines-dir runtime/dlt-pipelines-local
+  --landing-url runtime/landing \
+  --dataset-name cwe \
+  --pipelines-dir runtime/dlt
 ```
 
-This does not write Oracle or publish reporting data. The production dbt project reads
-Oracle landing, so use `make dbt-run` after an Oracle ingest when testing the complete
-flow.
+Then build DuckDB from those files:
+
+```bash
+make dbt-run
+make dbt-test
+```
+
+Those commands select the latest completed load. To build a particular load instead:
+
+```bash
+DLT_LANDING_PATH="$PWD/runtime/landing/cwe" \
+DUCKDB_PATH="$PWD/runtime/cwe.duckdb" \
+uv run dbt build \
+  --project-dir airflow/dags/support/cwe/dbt \
+  --profiles-dir airflow/dags/support/cwe/dbt \
+  --target dev \
+  --vars '{"load_date":"2026-11-12","load_id":"1794526303.842299"}'
+```
 
 ## Reporting publication
 
-The generic publisher discovers every DuckDB table in the `reporting` schema, validates
-that its Oracle table and columns already exist, and replaces all reporting data in one
-Oracle transaction. It never executes DDL. The Oracle scanner is used for landing reads
-only; publication uses `python-oracledb` to preserve atomic multi-table replacement.
+The generic publisher discovers every DuckDB table in the `reporting` schema,
+validates that its Oracle table and columns already exist, and replaces all reporting
+data in one Oracle transaction. It never executes DDL.
 
-Generate reviewed Oracle `CREATE TABLE` statements from the current DuckDB reporting
-schema without connecting to Oracle:
+Generate reviewed Oracle `CREATE TABLE` statements from the DuckDB reporting schema:
 
 ```bash
 make reporting-ddl
@@ -145,33 +204,29 @@ make reporting-ddl
 The generator prints SQL to standard output. It can also write a file explicitly:
 
 ```bash
-PYTHONPATH=airflow/dags uv run python -m support.common.reporting_ddl \
+uv run python -m reporting_ddl \
   --database runtime/cwe.duckdb \
   --output /tmp/reporting-tables.sql
 ```
 
-DDL must be reviewed and deployed separately through the normal change process before
-the pipeline publishes a new table or column.
+DDL must be reviewed and deployed separately through the normal change process.
 
 ## Accepted POC tradeoffs
 
-- Oracle landing grows with every accepted source snapshot; retention is not yet
-  automated.
-- CWE staging performs a full latest-snapshot read. Larger incremental sources should
-  use incremental dbt staging models.
-- Orphan rows from permanently aborted dlt packages are ignored but not automatically
-  deleted.
-- Reporting history and rollback are not provided. A successful publication replaces
-  current reporting contents transactionally.
-- Breaking Oracle column-type changes require an explicit migration.
+- Landing history grows until a retention policy removes it.
+- CWE staging performs a full latest-snapshot file scan. Larger incremental sources
+  should use incremental dbt staging models and process only new load IDs.
+- Plain filesystem `merge` lands additional files; dbt must interpret merge keys and
+  deletion semantics.
+- `replace` removes older table files and therefore does not retain immutable history.
+- Reporting history and rollback are not provided. Publication transactionally
+  replaces current reporting contents.
+- Breaking Oracle reporting-column changes require an explicit migration.
 - Removing a dbt reporting model does not automatically drop its old Oracle table.
-- `oracle_scanner` is a community extension and must be version-pinned and qualified
-  before production use.
 
 ## Corporate proxy
 
-Export proxy variables before dependency or extension installation. External Python
-and Bash tasks inherit them:
+Export proxy variables before dependency installation or access to external services:
 
 ```bash
 export HTTP_PROXY="http://proxy.company.com:8080"

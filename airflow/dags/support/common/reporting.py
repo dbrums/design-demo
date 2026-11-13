@@ -7,7 +7,8 @@ from typing import Any
 
 import duckdb
 from support.common.oracle import OracleSettings, oracle_connection
-from support.common.reporting_ddl import ReportingTable, inspect_reporting_tables
+
+from reporting_ddl import ReportingTable, inspect_reporting_tables
 
 DEFAULT_REPORTING_BATCH_ROWS = 1_000
 
@@ -26,7 +27,7 @@ def publish_reporting(
             raise RuntimeError(f"DuckDB schema {schema} contains no reporting tables")
 
         settings = OracleSettings.from_env()
-        with oracle_connection(settings, "reporting") as target:
+        with oracle_connection(settings) as target:
             cursor = target.cursor()
             _validate_oracle_schema(cursor, tables)
             try:

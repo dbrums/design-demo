@@ -67,13 +67,20 @@ def run_ingest(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Load CWE into a local DuckDB file")
-    parser.add_argument("--database", type=Path, default=Path("cwe.duckdb"))
-    parser.add_argument("--pipelines-dir", type=Path, default=Path(".dlt-pipelines"))
+    parser = argparse.ArgumentParser(description="Load CWE into file landing")
+    parser.add_argument("--landing-url", default="runtime/landing")
+    parser.add_argument("--dataset-name", default="cwe")
+    parser.add_argument("--pipelines-dir", type=Path, default=Path("runtime/dlt"))
     arguments = parser.parse_args()
     run_ingest(
-        destination=dlt.destinations.duckdb(str(arguments.database)),
-        dataset_name="raw",
+        destination=dlt.destinations.filesystem(
+            bucket_url=arguments.landing_url,
+            layout=(
+                "{table_name}/load_date={YYYY}-{MM}-{DD}/"
+                "load_id={load_id}/{file_id}.{ext}"
+            ),
+        ),
+        dataset_name=arguments.dataset_name,
         pipelines_dir=arguments.pipelines_dir,
     )
 

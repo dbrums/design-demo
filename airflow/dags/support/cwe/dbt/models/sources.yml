@@ -2,13 +2,23 @@ version: 2
 
 sources:
   - name: cwe
-    database: oracle_landing
-    schema: main
-    description: "Immutable CWE snapshots appended by dlt in Oracle"
+    description: "Immutable CWE snapshots written by dlt to file landing"
     config:
       tags: ["cwe_reporting"]
+      external_location: >-
+        read_json_auto(
+          '{{ env_var("DLT_LANDING_PATH") }}/{name}/load_date=*/load_id=*/*.jsonl*',
+          hive_partitioning=true,
+          union_by_name=true
+        )
     tables:
       - name: _dlt_loads
+        config:
+          external_location: >-
+            read_json_auto(
+              '{{ env_var("DLT_LANDING_PATH") }}/_dlt_loads/*.jsonl*',
+              union_by_name=true
+            )
       - name: version
       - name: category
         data_tests:

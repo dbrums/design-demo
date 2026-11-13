@@ -6,7 +6,8 @@ import duckdb
 import pytest
 from support.common import reporting
 from support.common.reporting import _reporting_batches
-from support.common.reporting_ddl import (
+
+from reporting_ddl import (
     ReportingColumn,
     ReportingTable,
     generate_oracle_ddl,

@@ -6,18 +6,3 @@ cwe:
       path: "{{ env_var('DUCKDB_PATH') }}"
       schema: main
       threads: 1
-      extensions:
-        - name: oracle_scanner
-          repo: community
-      secrets:
-        - name: oracle_landing
-          type: oracle
-          host: "{{ env_var('ORACLE_HOST', 'localhost') }}"
-          port: "{{ env_var('ORACLE_PORT', '1521') }}"
-          service_name: "{{ env_var('ORACLE_SERVICE_NAME', 'FREEPDB1') }}"
-          user: landing
-          password: "{{ env_var('ORACLE_LANDING_PASSWORD', 'unused') }}"
-      attach:
-        - path: oracle_landing
-          alias: oracle_landing
-          type: oracle_scanner

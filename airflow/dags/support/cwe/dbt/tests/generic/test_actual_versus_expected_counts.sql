@@ -1,12 +1,8 @@
 {% test test_actual_versus_expected_counts(model, col_expected) %}
-    with current_load as (
-        select load_id from {{ ref('current_cwe_load') }}
-    ),
-    actual as (
+    with actual as (
         select count(*) as actual_count
         from {{ model }} as source_rows
-        inner join current_load
-            on source_rows._dlt_load_id = current_load.load_id
+        where {{ selected_load_predicate('source_rows') }}
     ),
     expected as (
         select
@@ -15,8 +11,7 @@
                 -1
             ) as expected_count
         from {{ source('cwe', 'version') }} as source_version
-        inner join current_load
-            on source_version._dlt_load_id = current_load.load_id
+        where {{ selected_load_predicate('source_version') }}
     )
     select
         actual.actual_count,

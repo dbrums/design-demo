@@ -5,7 +5,10 @@ DBT_PROJECT_DIR := airflow/dags/support/cwe/dbt
 DBT_PROFILES_DIR ?= $(DBT_PROJECT_DIR)
 DBT_TARGET ?= dev
 CWE_DATABASE ?= $(abspath runtime/cwe.duckdb)
-CWE_PIPELINES_DIR ?= $(abspath runtime/dlt-pipelines-oracle)
+CWE_LANDING_URL ?= $(abspath runtime/landing)
+CWE_LANDING_DATASET ?= cwe
+CWE_LANDING_PATH ?= $(CWE_LANDING_URL)/$(CWE_LANDING_DATASET)
+CWE_PIPELINES_DIR ?= $(abspath runtime/dlt)
 DUCKDB_PATH ?= $(CWE_DATABASE)
 
 AIRFLOW_PROJECT_DIR := airflow
@@ -18,6 +21,7 @@ AIRFLOW_ENV := \
 	CWE_PROJECT_ROOT=$(abspath .) \
 	CWE_VENV=$(abspath .venv) \
 	CWE_DATABASE=$(CWE_DATABASE) \
+	CWE_LANDING_URL=$(CWE_LANDING_URL) \
 	CWE_PIPELINES_DIR=$(CWE_PIPELINES_DIR)
 
 PYTEST_PATHS := tests
@@ -88,7 +92,8 @@ lint-python:
 	$(UV) run ruff format --check airflow/dags tests
 
 lint-sql:
-	DUCKDB_PATH=$(DUCKDB_PATH) $(UV) run $(UV_ENV_FILE) \
+	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
+		$(UV) run $(UV_ENV_FILE) \
 		sqlfluff lint $(SQLFLUFF_PATHS)
 
 typecheck:
@@ -108,30 +113,34 @@ coverage:
 		$(PYTEST_PATHS)
 
 dbt-parse: setup-runtime
-	DUCKDB_PATH=$(DUCKDB_PATH) $(UV) run $(UV_ENV_FILE) dbt parse \
+	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
+		$(UV) run $(UV_ENV_FILE) dbt parse \
 		--project-dir $(DBT_PROJECT_DIR) \
 		--profiles-dir $(DBT_PROFILES_DIR) \
 		--target $(DBT_TARGET)
 
 dbt-test: setup-runtime
-	DUCKDB_PATH=$(DUCKDB_PATH) $(UV) run $(UV_ENV_FILE) dbt test \
+	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
+		$(UV) run $(UV_ENV_FILE) dbt test \
 		--project-dir $(DBT_PROJECT_DIR) \
 		--profiles-dir $(DBT_PROFILES_DIR) \
 		--target $(DBT_TARGET)
 
 dbt-run: setup-runtime
-	DUCKDB_PATH=$(DUCKDB_PATH) $(UV) run $(UV_ENV_FILE) dbt run \
+	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
+		$(UV) run $(UV_ENV_FILE) dbt run \
 		--project-dir $(DBT_PROJECT_DIR) \
 		--profiles-dir $(DBT_PROFILES_DIR) \
 		--target $(DBT_TARGET)
 
 dbt-format:
-	DUCKDB_PATH=$(DUCKDB_PATH) $(UV) run $(UV_ENV_FILE) \
+	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
+		$(UV) run $(UV_ENV_FILE) \
 		sqlfluff fix $(SQLFLUFF_PATHS)
 
 reporting-ddl:
 	PYTHONPATH=$(abspath airflow/dags) $(UV) run python \
-		-m support.common.reporting_ddl --database $(CWE_DATABASE)
+		-m reporting_ddl --database $(CWE_DATABASE)
 
 test-dags: setup-airflow
 	$(AIRFLOW_ENV) $(UV) run --project $(AIRFLOW_PROJECT_DIR) \
