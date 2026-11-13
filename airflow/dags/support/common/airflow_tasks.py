@@ -10,14 +10,25 @@ from typing import Any
 
 from airflow.sdk import task
 
+MULTIPLE_LOAD_POLICIES = {"last", "all"}
+
 
 def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
     """Build the standard file ingest, DuckDB transform, and publish chain."""
     project_python = str(Path(spec["project_venv"]) / "bin" / "python")
     dbt_executable = str(Path(spec["project_venv"]) / "bin" / "dbt")
+    multiple_load_policy = spec.get("multiple_load_policy", "last")
+    if multiple_load_policy not in MULTIPLE_LOAD_POLICIES:
+        supported = ", ".join(sorted(MULTIPLE_LOAD_POLICIES))
+        raise ValueError(
+            f"multiple_load_policy must be one of: {supported}; "
+            f"got {multiple_load_policy!r}"
+        )
 
     @task.external_python(python=project_python, expect_airflow=False)
-    def ingest(pipeline_spec: dict[str, Any], dags_path: str) -> dict[str, str]:
+    def ingest(
+        pipeline_spec: dict[str, Any], dags_path: str
+    ) -> dict[str, str | list[str]]:
         import sys
 
         sys.path.insert(0, dags_path)
@@ -41,14 +52,13 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
         append_env=True,
         do_xcom_push=False,
     )
-    def transform(completed_load: dict[str, str]) -> str:
+    def transform(completed_load: dict[str, str | list[str]]) -> str:
         dbt_vars = shlex.quote(
             json.dumps(
                 {
-                    "load_selection": {
-                        "mode": "exact",
-                        **completed_load,
-                    }
+                    "load_selection": _build_load_selection(
+                        completed_load, multiple_load_policy
+                    )
                 }
             )
         )
@@ -79,3 +89,29 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
     published = publish(spec["database_path"], dags_path, spec["project_root"])
     transformed >> published
     return published
+
+
+def _build_load_selection(
+    completed_load: dict[str, str | list[str]], multiple_load_policy: str
+) -> dict[str, str | list[str]]:
+    load_ids = completed_load["load_ids"]
+    if not isinstance(load_ids, list) or not load_ids:
+        raise ValueError("completed load must contain a non-empty load_ids list")
+
+    if multiple_load_policy == "last":
+        load_date = completed_load["load_date"]
+        if not isinstance(load_date, str):
+            raise ValueError("completed load must contain a load_date string")
+        return {
+            "mode": "exact",
+            "load_date": load_date,
+            "load_id": load_ids[-1],
+        }
+    if multiple_load_policy == "all":
+        return {"mode": "load_ids", "load_ids": load_ids}
+
+    supported = ", ".join(sorted(MULTIPLE_LOAD_POLICIES))
+    raise ValueError(
+        f"multiple_load_policy must be one of: {supported}; "
+        f"got {multiple_load_policy!r}"
+    )

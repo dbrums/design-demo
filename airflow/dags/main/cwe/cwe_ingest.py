@@ -33,6 +33,7 @@ PIPELINE_SPEC = {
     "database_path": str(DATABASE),
     "pipelines_dir": str(PIPELINES_DIR),
     "project_venv": str(PROJECT_VENV),
+    "multiple_load_policy": "last",
 }
 
 

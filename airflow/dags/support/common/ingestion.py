@@ -18,7 +18,7 @@ def run_ingest(
     landing_url: str,
     pipelines_dir: str | Path,
     dataset_name: str,
-) -> dict[str, str]:
+) -> dict[str, str | list[str]]:
     """Invoke a pipeline-owned dlt source against durable file landing."""
     pipelines = Path(pipelines_dir)
     pipelines.mkdir(parents=True, exist_ok=True)
@@ -41,7 +41,7 @@ def run_ingest(
     if not load_ids:
         raise RuntimeError("dlt ingest completed without a load ID")
     return {
-        "load_id": str(load_ids[-1]),
+        "load_ids": [str(load_id) for load_id in load_ids],
         "load_date": load_datetime.date().isoformat(),
     }
 

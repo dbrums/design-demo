@@ -20,7 +20,10 @@ def test_ingest_supplies_filesystem_destination_to_pipeline_entrypoint(
 
     def ingest_entrypoint(**kwargs: object) -> SimpleNamespace:
         received.update(kwargs)
-        return SimpleNamespace(has_failed_jobs=False, loads_ids=["123.456"])
+        return SimpleNamespace(
+            has_failed_jobs=False,
+            loads_ids=["123.456", "125.789"],
+        )
 
     monkeypatch.setattr(ingestion, "_load_callable", lambda _: ingest_entrypoint)
 
@@ -32,7 +35,7 @@ def test_ingest_supplies_filesystem_destination_to_pipeline_entrypoint(
     )
 
     assert result == {
-        "load_id": "123.456",
+        "load_ids": ["123.456", "125.789"],
         "load_date": destination_config["current_datetime"].date().isoformat(),
     }
     assert received == {
