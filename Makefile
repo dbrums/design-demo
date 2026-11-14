@@ -6,6 +6,8 @@ DBT_PROFILES_DIR ?= $(DBT_PROJECT_DIR)
 DBT_TARGET ?= dev
 DBT_VARS ?=
 DBT_VARS_ARG = $(if $(strip $(DBT_VARS)),--vars '$(DBT_VARS)')
+DBT_SELECT ?=
+DBT_SELECT_ARG = $(if $(strip $(DBT_SELECT)),--select '$(DBT_SELECT)')
 CWE_DATABASE ?= $(abspath runtime/cwe.duckdb)
 CWE_LANDING_URL ?= $(abspath runtime/landing)
 CWE_LANDING_DATASET ?= cwe
@@ -38,9 +40,10 @@ SQLFLUFF_PATHS := \
 	setup-runtime \
 	format lint lint-python lint-sql \
 	typecheck test test-unit test-dags coverage \
-	dbt-parse dbt-test dbt-run dbt-format \
+	dbt-parse dbt-test dbt-run dbt-build dbt-format \
 	reporting-ddl \
 	airflow-up airflow-password airflow-dags \
+	oracle-migrate \
 	oracle-up oracle-down oracle-logs oracle-status \
 	check ci
 
@@ -69,6 +72,10 @@ oracle-logs:
 
 oracle-status:
 	docker compose ps oracle
+
+oracle-migrate:
+	docker compose exec -T oracle sqlplus -s "/ as sysdba" \
+		< oracle/migrations/001_add_category_load_metadata.sql
 
 airflow-up: setup-airflow
 	$(AIRFLOW_ENV) $(UV) run --project $(AIRFLOW_PROJECT_DIR) \
@@ -140,7 +147,14 @@ dbt-run: setup-runtime
 		$(UV) run $(UV_ENV_FILE) dbt run \
 		--project-dir $(DBT_PROJECT_DIR) \
 		--profiles-dir $(DBT_PROFILES_DIR) \
-		--target $(DBT_TARGET) $(DBT_VARS_ARG)
+		--target $(DBT_TARGET) $(DBT_SELECT_ARG) $(DBT_VARS_ARG)
+
+dbt-build: setup-runtime
+	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
+		$(UV) run $(UV_ENV_FILE) dbt build \
+		--project-dir $(DBT_PROJECT_DIR) \
+		--profiles-dir $(DBT_PROFILES_DIR) \
+		--target $(DBT_TARGET) $(DBT_SELECT_ARG) $(DBT_VARS_ARG)
 
 dbt-format:
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \

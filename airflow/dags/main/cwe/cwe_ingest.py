@@ -29,7 +29,7 @@ PIPELINE_SPEC = {
     "landing_dataset": LANDING_DATASET,
     "landing_path": f"{LANDING_URL}/{LANDING_DATASET}",
     "dbt_project_dir": str(DAGS_DIR / "support" / "cwe" / "dbt"),
-    "dbt_artifacts_dir": str(PROJECT_ROOT / "runtime" / "dbt-artifacts" / DAG_ID),
+    "dbt_runs_dir": str(PROJECT_ROOT / "runtime" / "dbt" / DAG_ID),
     "dbt_selector": "cwe_reporting",
     "database_path": str(DATABASE),
     "pipelines_dir": str(PIPELINES_DIR),

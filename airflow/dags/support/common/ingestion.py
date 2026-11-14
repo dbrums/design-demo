@@ -35,13 +35,15 @@ def run_ingest(
         dataset_name=dataset_name,
         pipelines_dir=pipelines,
     )
+    raw_load_ids = getattr(result, "loads_ids", None)
+    load_ids = [str(load_id) for load_id in raw_load_ids or []]
     if getattr(result, "has_failed_jobs", False):
-        raise RuntimeError("dlt ingest completed with failed load jobs")
-    load_ids = getattr(result, "loads_ids", None)
+        load_context = f"; load IDs: {', '.join(load_ids)}" if load_ids else ""
+        raise RuntimeError(f"dlt ingest completed with failed load jobs{load_context}")
     if not load_ids:
         raise RuntimeError("dlt ingest completed without a load ID")
     return {
-        "load_ids": [str(load_id) for load_id in load_ids],
+        "load_ids": load_ids,
         "load_date": load_datetime.date().isoformat(),
     }
 

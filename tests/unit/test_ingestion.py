@@ -57,10 +57,17 @@ def test_failed_dlt_jobs_fail_the_ingest_task(
     monkeypatch.setattr(
         ingestion,
         "_load_callable",
-        lambda _: lambda **__: SimpleNamespace(has_failed_jobs=True),
+        lambda _: (
+            lambda **__: SimpleNamespace(
+                has_failed_jobs=True,
+                loads_ids=["failed-load-123"],
+            )
+        ),
     )
 
-    with pytest.raises(RuntimeError, match="failed load jobs"):
+    with pytest.raises(
+        RuntimeError, match="failed load jobs; load IDs: failed-load-123"
+    ):
         ingestion.run_ingest(
             ingest_callable="unused:failed",
             landing_url=str(tmp_path / "landing"),

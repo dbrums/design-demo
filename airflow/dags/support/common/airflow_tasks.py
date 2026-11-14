@@ -17,13 +17,13 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
     """Build the standard file ingest, DuckDB transform, and publish chain."""
     project_python = str(Path(spec["project_venv"]) / "bin" / "python")
     dbt_executable = str(Path(spec["project_venv"]) / "bin" / "dbt")
-    dbt_artifacts_dir = str(
+    dbt_runs_dir = str(
         Path(
             spec.get(
-                "dbt_artifacts_dir",
+                "dbt_runs_dir",
                 Path(spec["project_root"])
                 / "runtime"
-                / "dbt-artifacts"
+                / "dbt"
                 / spec["landing_dataset"],
             )
         )
@@ -57,7 +57,7 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
             "DBT_EXECUTABLE": dbt_executable,
             "DBT_PROJECT_DIR": spec["dbt_project_dir"],
             "DBT_SELECTOR": spec["dbt_selector"],
-            "DBT_ARTIFACTS_DIR": dbt_artifacts_dir,
+            "DBT_RUNS_DIR": dbt_runs_dir,
             "DUCKDB_PATH": spec["database_path"],
             "DLT_LANDING_PATH": spec["landing_path"],
         },
@@ -65,19 +65,15 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
         do_xcom_push=True,
     )
     def transform(completed_load: dict[str, str | list[str]]) -> str:
-        dbt_vars = shlex.quote(
-            json.dumps(
-                {
-                    "load_selection": _build_load_selection(
-                        completed_load, multiple_load_policy
-                    )
-                }
-            )
+        load_selection = _build_load_selection(completed_load, multiple_load_policy)
+        dbt_vars = shlex.quote(json.dumps({"load_selection": load_selection}))
+        run_attempt_path = (
+            "{{ run_id | replace(':', '_') | replace('+', '_') }}"
+            "/transform_try_{{ ti.try_number }}"
         )
-        run_artifacts_path = "{{ run_id | replace(':', '_') | replace('+', '_') }}"
         freshness_command = " ".join(
             (
-                '"$DBT_EXECUTABLE" source freshness',
+                '"$DBT_EXECUTABLE" --log-path "$DBT_LOG_PATH" source freshness',
                 '--select "source:*._dlt_loads"',
                 '--project-dir "$DBT_PROJECT_DIR"',
                 '--profiles-dir "$DBT_PROJECT_DIR"',
@@ -88,7 +84,7 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
         )
         build_command = " ".join(
             (
-                '"$DBT_EXECUTABLE" build',
+                '"$DBT_EXECUTABLE" --log-path "$DBT_LOG_PATH" build',
                 '--selector "$DBT_SELECTOR"',
                 '--project-dir "$DBT_PROJECT_DIR"',
                 '--profiles-dir "$DBT_PROJECT_DIR"',
@@ -99,7 +95,7 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
         )
         docs_command = " ".join(
             (
-                '"$DBT_EXECUTABLE" docs generate',
+                '"$DBT_EXECUTABLE" --log-path "$DBT_LOG_PATH" docs generate',
                 "--no-compile",
                 '--project-dir "$DBT_PROJECT_DIR"',
                 '--profiles-dir "$DBT_PROJECT_DIR"',
@@ -110,7 +106,9 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
         )
         return f"""
             set -euo pipefail
-            DBT_TARGET_PATH="$DBT_ARTIFACTS_DIR/{run_artifacts_path}"
+            RUN_ATTEMPT_PATH="$DBT_RUNS_DIR/{run_attempt_path}"
+            DBT_TARGET_PATH="$RUN_ATTEMPT_PATH/artifacts"
+            DBT_LOG_PATH="$RUN_ATTEMPT_PATH/logs"
             {freshness_command}
             {build_command}
             {docs_command}
@@ -142,7 +140,10 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
     ingested = ingest(spec, dags_path)
     transformed = transform(ingested)
     published = publish(
-        spec["database_path"], transformed, dags_path, spec["project_root"]
+        spec["database_path"],
+        transformed,
+        dags_path,
+        spec["project_root"],
     )
     return published
 

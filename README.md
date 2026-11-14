@@ -43,6 +43,7 @@ reporting_ddl.py                 # read-only Oracle DDL generator
 runtime/landing/cwe/             # local durable landing (ignored)
 runtime/cwe.duckdb               # rebuildable dbt workspace (ignored)
 runtime/dlt/cwe_api/             # dlt working state (ignored)
+runtime/dbt/cwe_ingest/          # attempt-scoped dbt artifacts and logs (ignored)
 ```
 
 ## Pipeline developer contract
@@ -148,6 +149,14 @@ Open <http://localhost:8080>, sign in as `admin`, and trigger `cwe_ingest`.
 Oracle is required only for the publication task. Ingest and dbt can be run without
 Oracle.
 
+Fresh Oracle volumes create the reporting user and tables from `oracle/init`. To
+upgrade an existing local volume after pulling a reporting-schema change, apply the
+checked-in migration once:
+
+```bash
+make oracle-migrate
+```
+
 ## dbt data flow
 
 The dbt sources use `external_location` expressions that compile to Hive-aware DuckDB
@@ -163,7 +172,10 @@ models query DuckDB tables only. If the DuckDB file is missing, `dbt build` recr
 it from landing. Airflow first checks freshness of the completed-load markers, then
 runs the build and generates the dbt catalog. Each Airflow run retains its manifest,
 build results, catalog, and freshness artifacts under
-`runtime/dbt-artifacts/<dag_id>/<run_id>/` for longer-term storage.
+`runtime/dbt/<dag_id>/<run_id>/transform_try_<n>/artifacts/` for longer-term
+storage. dbt's log for the attempt is retained alongside them under `logs/`.
+Attempt-specific directories prevent a transform retry from overwriting the prior
+attempt's artifacts or log.
 
 ## Run ingest and dbt directly
 
@@ -186,13 +198,8 @@ make dbt-test
 Those commands select the latest completed load. To build a particular load instead:
 
 ```bash
-DLT_LANDING_PATH="$PWD/runtime/landing/cwe" \
-DUCKDB_PATH="$PWD/runtime/cwe.duckdb" \
-uv run dbt build \
-  --project-dir airflow/dags/support/cwe/dbt \
-  --profiles-dir airflow/dags/support/cwe/dbt \
-  --target dev \
-  --vars '{"load_selection":{"mode":"exact","load_date":"2026-11-12","load_id":"1794526303.842299"}}'
+make dbt-build \
+  DBT_VARS='{"load_selection":{"mode":"exact","load_date":"2026-11-12","load_id":"1794526303.842299"}}'
 ```
 
 The dbt load-selection macro also supports date ranges, explicit sets of load IDs,
@@ -200,16 +207,12 @@ all retained history, and loads after a high-water mark. For example:
 
 ```bash
 # Materialize version rows from an inclusive date range
-uv run dbt run --select stg_version \
-  --project-dir airflow/dags/support/cwe/dbt \
-  --profiles-dir airflow/dags/support/cwe/dbt \
-  --vars '{load_selection: {mode: date_range, start_date: "2026-11-01", end_date: "2026-11-30"}}'
+make dbt-run DBT_SELECT=stg_version \
+  DBT_VARS='{"load_selection":{"mode":"date_range","start_date":"2026-11-01","end_date":"2026-11-30"}}'
 
 # Materialize version rows after an exclusive dlt load high-water mark
-uv run dbt run --select stg_version \
-  --project-dir airflow/dags/support/cwe/dbt \
-  --profiles-dir airflow/dags/support/cwe/dbt \
-  --vars '{load_selection: {mode: after, load_date: "2026-11-12", load_id: "1794524485.279853"}}'
+make dbt-run DBT_SELECT=stg_version \
+  DBT_VARS='{"load_selection":{"mode":"after","load_date":"2026-11-12","load_id":"1794524485.279853"}}'
 ```
 
 All selection modes ignore loads without a successful dlt completion marker. The
@@ -226,6 +229,25 @@ publisher reads that allowlist from the retained dbt manifest, verifies in
 that each Oracle table and its columns already exist, then replaces all selected
 reporting data in one Oracle transaction. Unmarked DuckDB tables are not published.
 The publisher never executes DDL.
+
+Airflow is the execution-history authority: its task instances retain attempts and
+outcomes, the ingest XCom contains the returned dlt load IDs, and its logs cover dlt,
+dbt, and Oracle publication. Native dbt artifacts and `dbt.log` are retained per
+transform attempt; no separate run receipt duplicates those records.
+
+DuckDB remains a shared mutable workspace. Airflow's task dependencies prevent
+publication after a failed transform, and the transform XCom identifies the exact dbt
+artifacts used by publication. Retrying `publish` alone is permitted only while that
+transform's database output is unchanged. After any later write, including a failed
+transform, publish-only replay is unsupported. This restriction is enforced through
+the [recovery runbook](docs/operations/pipeline-recovery.md), without a generation
+guard. After exhausted publication retries, hold later writes until that publication
+is recovered or explicitly abandoned. Stateful transforms require their own tested
+recovery procedure before transform and publication can be rerun together.
+
+The [generic pipeline recovery plan](docs/plans/pipeline-recovery.md) describes the
+proposed ingest, selection, materialization, concurrency, and publication contracts for
+future pipelines. Its phased capabilities are separate from today's implementation.
 
 Published SQL models use enforced dbt contracts so a column name or type mismatch
 fails during the dbt build, before Oracle publication. The Pandas reporting model has

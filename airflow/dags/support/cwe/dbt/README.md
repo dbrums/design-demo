@@ -56,7 +56,18 @@ explicitly enabled models that succeeded according to its `run_results.json`.
 Published SQL models also enforce column contracts; reporting SQL therefore uses
 explicit projections instead of `select *`.
 
-From the repository root, use `make dbt-parse`, `make dbt-run`, and `make dbt-test`.
+Airflow stores each task attempt under a separate `transform_try_<n>` run directory.
+The dbt-generated output is isolated in that directory's `artifacts/` child and
+its `dbt.log` is retained under `logs/`. Airflow retains task attempts, outcomes,
+XCom values, and task logs, so the pipeline does not create a second run receipt.
+Airflow's task dependencies prevent publication after a failed transform. Because
+DuckDB is a shared mutable workspace, retrying `publish` alone is permitted only while
+the successful transform's output is unchanged. After any later write, including a
+failed transform or manual dbt command, publish-only replay is unsupported. Follow the
+[pipeline recovery runbook](../../../../../docs/operations/pipeline-recovery.md).
+
+From the repository root, use `make dbt-parse`, `make dbt-run`, `make dbt-build`,
+and `make dbt-test`.
 `DUCKDB_PATH` selects the DuckDB file; `CWE_LANDING_PATH` can override the dbt source
 location independently of the default local landing path. Pass an explicit selection
 through Make when needed:
