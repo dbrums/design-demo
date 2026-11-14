@@ -11,6 +11,10 @@ literal partition predicates, materialize the snapshot in DuckDB, and then build
 dlt's flat `_dlt_loads` markers and selects the newest completed load. The
 `cwe_reporting` selector builds and tests the complete product.
 
+Before the build, Airflow runs source freshness against `_dlt_loads.inserted_at`.
+Markers older than one hour warn and markers older than six hours fail. A successful
+Airflow ingestion should therefore be fresh when transformation begins.
+
 The macro also accepts a `load_selection` dictionary for models that operate on more
 than one load:
 
@@ -45,6 +49,12 @@ incremental models.
 `weakness_by_abstraction.py` demonstrates a local dbt Python model: dbt passes the
 `stg_weakness` relation to Pandas, Pandas builds the summary DataFrame, and dbt-duckdb
 materializes the returned DataFrame as a reporting table.
+
+Oracle-bound models declare `meta.publish` in `models.yml`. The shared publisher reads
+those declarations from the exact build's `manifest.json` and publishes only
+explicitly enabled models that succeeded according to its `run_results.json`.
+Published SQL models also enforce column contracts; reporting SQL therefore uses
+explicit projections instead of `select *`.
 
 From the repository root, use `make dbt-parse`, `make dbt-run`, and `make dbt-test`.
 `DUCKDB_PATH` selects the DuckDB file; `CWE_LANDING_PATH` can override the dbt source

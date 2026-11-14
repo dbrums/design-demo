@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
+import re
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -13,18 +16,27 @@ from reporting_ddl import ReportingTable, inspect_reporting_tables
 DEFAULT_REPORTING_BATCH_ROWS = 1_000
 
 
+@dataclass(frozen=True)
+class PublishedModel:
+    unique_id: str
+    schema: str
+    name: str
+
+
 def publish_reporting(
-    database_path: str | Path, *, schema: str = "reporting"
+    database_path: str | Path,
+    *,
+    manifest_path: str | Path,
+    run_results_path: str | Path,
 ) -> dict[str, int]:
-    """Replace every DuckDB reporting table in one Oracle transaction."""
+    """Replace manifest-selected DuckDB tables in one Oracle transaction."""
     path = Path(database_path)
     if not path.is_file():
         raise RuntimeError(f"DuckDB database does not exist: {path}")
 
+    published_models = _published_models(manifest_path, run_results_path)
     with duckdb.connect(str(path), read_only=True) as source:
-        tables = inspect_reporting_tables(source, schema)
-        if not tables:
-            raise RuntimeError(f"DuckDB schema {schema} contains no reporting tables")
+        tables = _resolve_reporting_tables(source, published_models)
 
         settings = OracleSettings.from_env()
         with oracle_connection(settings) as target:
@@ -32,14 +44,107 @@ def publish_reporting(
             _validate_oracle_schema(cursor, tables)
             try:
                 results = {
-                    table.name: _replace_table(source, cursor, schema, table)
-                    for table in tables
+                    table.name: _replace_table(
+                        source,
+                        cursor,
+                        model.schema,
+                        table,
+                    )
+                    for model, table in zip(published_models, tables, strict=True)
                 }
                 target.commit()
                 return results
             except Exception:
                 target.rollback()
                 raise
+
+
+def _published_models(
+    manifest_path: str | Path, run_results_path: str | Path
+) -> tuple[PublishedModel, ...]:
+    manifest = _read_artifact(manifest_path, "manifest")
+    run_results = _read_artifact(run_results_path, "run results")
+    successful_nodes = {
+        result.get("unique_id")
+        for result in run_results.get("results", [])
+        if result.get("status") in {"success", "pass"}
+    }
+
+    models = []
+    for unique_id, node in manifest.get("nodes", {}).items():
+        if node.get("resource_type") != "model":
+            continue
+        publish = node.get("config", {}).get("meta", {}).get("publish", {})
+        if not publish.get("enabled", False):
+            continue
+        if publish.get("destination") != "oracle":
+            continue
+        if publish.get("strategy") != "replace":
+            raise RuntimeError(
+                f"Published model {unique_id} must use the replace strategy"
+            )
+        if unique_id not in successful_nodes:
+            raise RuntimeError(
+                f"Published model {unique_id} was not successful in this dbt run"
+            )
+        models.append(
+            PublishedModel(
+                unique_id=unique_id,
+                schema=_identifier(node["schema"]),
+                name=_identifier(node["alias"]),
+            )
+        )
+
+    if not models:
+        raise RuntimeError(
+            "dbt manifest contains no models enabled for Oracle publishing"
+        )
+    return tuple(sorted(models, key=lambda model: (model.schema, model.name)))
+
+
+def _read_artifact(path: str | Path, description: str) -> dict[str, Any]:
+    artifact_path = Path(path)
+    if not artifact_path.is_file():
+        raise RuntimeError(
+            f"dbt {description} artifact does not exist: {artifact_path}"
+        )
+    try:
+        artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(
+            f"Could not read dbt {description} artifact: {artifact_path}"
+        ) from error
+    if not isinstance(artifact, dict):
+        raise RuntimeError(f"dbt {description} artifact must contain a JSON object")
+    return artifact
+
+
+def _resolve_reporting_tables(
+    source: Any, published_models: tuple[PublishedModel, ...]
+) -> tuple[ReportingTable, ...]:
+    tables_by_relation = {
+        (schema, table.name): table
+        for schema in {model.schema for model in published_models}
+        for table in inspect_reporting_tables(source, schema)
+    }
+    missing = [
+        f"{model.schema}.{model.name}"
+        for model in published_models
+        if (model.schema, model.name) not in tables_by_relation
+    ]
+    if missing:
+        raise RuntimeError(
+            "Published DuckDB tables do not exist: " + ", ".join(missing)
+        )
+    return tuple(
+        tables_by_relation[(model.schema, model.name)] for model in published_models
+    )
+
+
+def _identifier(value: str) -> str:
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", value):
+        raise ValueError(f"Unsafe SQL identifier: {value}")
+    return value
 
 
 def _validate_oracle_schema(cursor: Any, tables: tuple[ReportingTable, ...]) -> None:

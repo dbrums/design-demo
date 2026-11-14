@@ -151,15 +151,19 @@ Oracle.
 ## dbt data flow
 
 The dbt sources use `external_location` expressions that compile to Hive-aware DuckDB
-`read_json_auto` calls over the landing folders. In Airflow, the transform task wraps
-the ingest task's completed `load_date` and `load_id` in an exact `load_selection` dbt
-variable. Staging models and source completeness tests compile those values into
-literal Hive partition predicates. A direct dbt invocation without `load_selection`
-uses the `selected_load` macro to find the newest `_dlt_loads` marker with `status = 0`.
+`read_json_auto` calls over the landing folders. In Airflow, each pipeline's
+`multiple_load_policy` converts the ingest task's completed load IDs into either an
+exact or multi-ID `load_selection` dbt variable. Staging models and source completeness
+tests compile that selection into literal Hive partition predicates. A direct dbt
+invocation without `load_selection` uses the `selected_load` macro to find the newest
+`_dlt_loads` marker with `status = 0`.
 
 Each staging model materializes its selected file rows in DuckDB. Downstream reporting
 models query DuckDB tables only. If the DuckDB file is missing, `dbt build` recreates
-it from landing.
+it from landing. Airflow first checks freshness of the completed-load markers, then
+runs the build and generates the dbt catalog. Each Airflow run retains its manifest,
+build results, catalog, and freshness artifacts under
+`runtime/dbt-artifacts/<dag_id>/<run_id>/` for longer-term storage.
 
 ## Run ingest and dbt directly
 
@@ -216,9 +220,16 @@ project README for the complete variable contract.
 
 ## Reporting publication
 
-The generic publisher discovers every DuckDB table in the `reporting` schema,
-validates that its Oracle table and columns already exist, and replaces all reporting
-data in one Oracle transaction. It never executes DDL.
+Reporting models opt into Oracle publication with `config.meta.publish`. The generic
+publisher reads that allowlist from the retained dbt manifest, verifies in
+`run_results.json` that every selected model succeeded in the same build, validates
+that each Oracle table and its columns already exist, then replaces all selected
+reporting data in one Oracle transaction. Unmarked DuckDB tables are not published.
+The publisher never executes DDL.
+
+Published SQL models use enforced dbt contracts so a column name or type mismatch
+fails during the dbt build, before Oracle publication. The Pandas reporting model has
+declared column metadata but is not contract-enforced because it is a Python model.
 
 Generate reviewed Oracle `CREATE TABLE` statements from the DuckDB reporting schema:
 
@@ -239,6 +250,7 @@ DDL must be reviewed and deployed separately through the normal change process.
 ## Accepted POC tradeoffs
 
 - Landing history grows until a retention policy removes it.
+- Per-run dbt artifacts grow until a retention policy removes them.
 - CWE staging performs a full latest-snapshot file scan. Larger incremental sources
   should use incremental dbt staging models and process only new load IDs.
 - Plain filesystem `merge` lands additional files; dbt must interpret merge keys and

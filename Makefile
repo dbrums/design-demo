@@ -26,7 +26,8 @@ AIRFLOW_ENV := \
 	CWE_LANDING_URL=$(CWE_LANDING_URL) \
 	CWE_PIPELINES_DIR=$(CWE_PIPELINES_DIR)
 
-PYTEST_PATHS := tests
+AIRFLOW_PYTEST_PATHS := tests/unit/test_airflow_tasks.py
+PYTEST_PATHS := tests --ignore=$(AIRFLOW_PYTEST_PATHS)
 SQLFLUFF_PATHS := \
 	$(DBT_PROJECT_DIR)/models \
 	$(DBT_PROJECT_DIR)/macros \
@@ -103,9 +104,13 @@ typecheck:
 
 test:
 	$(UV) run pytest $(PYTEST_PATHS)
+	$(AIRFLOW_ENV) $(UV) run --project $(AIRFLOW_PROJECT_DIR) \
+		pytest $(AIRFLOW_PYTEST_PATHS)
 
 test-unit:
-	$(UV) run pytest tests/unit
+	$(UV) run pytest tests/unit --ignore=$(AIRFLOW_PYTEST_PATHS)
+	$(AIRFLOW_ENV) $(UV) run --project $(AIRFLOW_PROJECT_DIR) \
+		pytest $(AIRFLOW_PYTEST_PATHS)
 
 coverage:
 	$(UV) run pytest \
@@ -113,6 +118,8 @@ coverage:
 		--cov-report=term-missing \
 		--cov-report=xml \
 		$(PYTEST_PATHS)
+	$(AIRFLOW_ENV) $(UV) run --project $(AIRFLOW_PROJECT_DIR) \
+		pytest $(AIRFLOW_PYTEST_PATHS)
 
 dbt-parse: setup-runtime
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \

@@ -30,16 +30,64 @@ models:
 
   - name: weakness
     description: "Final weakness reporting relation published to Oracle."
+    config: &published_sql_model
+      contract:
+        enforced: true
+      meta: &oracle_publication
+        owner: security_data
+        data_product: cwe
+        publish:
+          enabled: true
+          destination: oracle
+          strategy: replace
+    columns:
+      - {name: id, data_type: varchar}
+      - {name: name, data_type: varchar}
+      - {name: abstraction, data_type: varchar}
+      - {name: structure, data_type: varchar}
+      - {name: status, data_type: varchar}
+      - {name: description, data_type: varchar}
+      - {name: likelihood_of_exploit, data_type: varchar}
+
   - name: weakness_by_abstraction
     description: "Pandas model summarizing distinct weaknesses by abstraction."
+    config:
+      meta: *oracle_publication
     columns:
       - name: abstraction
+        data_type: varchar
         data_tests: [not_null, unique]
       - name: weakness_count
+        data_type: bigint
         data_tests: [not_null]
+
   - name: category
     description: "Final category reporting relation published to Oracle."
+    config: *published_sql_model
+    columns:
+      - {name: id, data_type: varchar}
+      - {name: name, data_type: varchar}
+      - {name: status, data_type: varchar}
+      - {name: summary, data_type: varchar}
+      - {name: load_date, data_type: date}
+      - {name: load_id, data_type: varchar}
+
   - name: classification_view
     description: "Final CWE classification-view reporting relation."
+    config: *published_sql_model
+    columns:
+      - {name: id, data_type: varchar}
+      - {name: name, data_type: varchar}
+      - {name: type, data_type: varchar}
+      - {name: status, data_type: varchar}
+      - {name: objective, data_type: varchar}
+
   - name: version_summary
     description: "Final CWE version metadata reporting relation."
+    config: *published_sql_model
+    columns:
+      - {name: content_version, data_type: varchar}
+      - {name: content_date, data_type: date}
+      - {name: total_weaknesses, data_type: bigint}
+      - {name: total_categories, data_type: bigint}
+      - {name: total_views, data_type: bigint}

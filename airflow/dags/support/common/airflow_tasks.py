@@ -17,6 +17,17 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
     """Build the standard file ingest, DuckDB transform, and publish chain."""
     project_python = str(Path(spec["project_venv"]) / "bin" / "python")
     dbt_executable = str(Path(spec["project_venv"]) / "bin" / "dbt")
+    dbt_artifacts_dir = str(
+        Path(
+            spec.get(
+                "dbt_artifacts_dir",
+                Path(spec["project_root"])
+                / "runtime"
+                / "dbt-artifacts"
+                / spec["landing_dataset"],
+            )
+        )
+    )
     multiple_load_policy = spec.get("multiple_load_policy", "last")
     if multiple_load_policy not in MULTIPLE_LOAD_POLICIES:
         supported = ", ".join(sorted(MULTIPLE_LOAD_POLICIES))
@@ -46,11 +57,12 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
             "DBT_EXECUTABLE": dbt_executable,
             "DBT_PROJECT_DIR": spec["dbt_project_dir"],
             "DBT_SELECTOR": spec["dbt_selector"],
+            "DBT_ARTIFACTS_DIR": dbt_artifacts_dir,
             "DUCKDB_PATH": spec["database_path"],
             "DLT_LANDING_PATH": spec["landing_path"],
         },
         append_env=True,
-        do_xcom_push=False,
+        do_xcom_push=True,
     )
     def transform(completed_load: dict[str, str | list[str]]) -> str:
         dbt_vars = shlex.quote(
@@ -62,32 +74,76 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
                 }
             )
         )
+        run_artifacts_path = "{{ run_id | replace(':', '_') | replace('+', '_') }}"
+        freshness_command = " ".join(
+            (
+                '"$DBT_EXECUTABLE" source freshness',
+                '--select "source:*._dlt_loads"',
+                '--project-dir "$DBT_PROJECT_DIR"',
+                '--profiles-dir "$DBT_PROJECT_DIR"',
+                '--target-path "$DBT_TARGET_PATH"',
+                "--target dev",
+                f"--vars {dbt_vars}",
+            )
+        )
+        build_command = " ".join(
+            (
+                '"$DBT_EXECUTABLE" build',
+                '--selector "$DBT_SELECTOR"',
+                '--project-dir "$DBT_PROJECT_DIR"',
+                '--profiles-dir "$DBT_PROJECT_DIR"',
+                '--target-path "$DBT_TARGET_PATH"',
+                "--target dev",
+                f"--vars {dbt_vars}",
+            )
+        )
+        docs_command = " ".join(
+            (
+                '"$DBT_EXECUTABLE" docs generate',
+                "--no-compile",
+                '--project-dir "$DBT_PROJECT_DIR"',
+                '--profiles-dir "$DBT_PROJECT_DIR"',
+                '--target-path "$DBT_TARGET_PATH"',
+                "--target dev",
+                f"--vars {dbt_vars}",
+            )
+        )
         return f"""
-            "$DBT_EXECUTABLE" build \
-                --selector "$DBT_SELECTOR" \
-                --project-dir "$DBT_PROJECT_DIR" \
-                --profiles-dir "$DBT_PROJECT_DIR" \
-                --target dev \
-                --vars {dbt_vars}
+            set -euo pipefail
+            DBT_TARGET_PATH="$DBT_ARTIFACTS_DIR/{run_artifacts_path}"
+            {freshness_command}
+            {build_command}
+            {docs_command}
+            echo "$DBT_TARGET_PATH"
         """
 
     @task.external_python(python=project_python, expect_airflow=False)
     def publish(
-        database_path: str, dags_path: str, project_root: str
+        database_path: str,
+        artifacts_path: str,
+        dags_path: str,
+        project_root: str,
     ) -> dict[str, Any]:
         import sys
+        from pathlib import Path
 
         sys.path.insert(0, dags_path)
         sys.path.insert(0, project_root)
         from support.common.reporting import publish_reporting
 
-        return publish_reporting(database_path)
+        artifacts = Path(artifacts_path)
+        return publish_reporting(
+            database_path,
+            manifest_path=artifacts / "manifest.json",
+            run_results_path=artifacts / "run_results.json",
+        )
 
     dags_path = str(dags_directory)
     ingested = ingest(spec, dags_path)
     transformed = transform(ingested)
-    published = publish(spec["database_path"], dags_path, spec["project_root"])
-    transformed >> published
+    published = publish(
+        spec["database_path"], transformed, dags_path, spec["project_root"]
+    )
     return published
 
 

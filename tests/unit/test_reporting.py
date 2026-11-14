@@ -1,3 +1,4 @@
+import json
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -92,6 +93,41 @@ def _reporting_database(path: Path) -> None:
         )
 
 
+def _dbt_artifacts(
+    path: Path,
+    *,
+    status: str = "success",
+    publish_enabled: bool = True,
+) -> tuple[Path, Path]:
+    artifact_path = path / "artifacts"
+    artifact_path.mkdir()
+    unique_id = "model.test_project.summary"
+    manifest = {
+        "nodes": {
+            unique_id: {
+                "resource_type": "model",
+                "schema": "reporting",
+                "alias": "summary",
+                "config": {
+                    "meta": {
+                        "publish": {
+                            "enabled": publish_enabled,
+                            "destination": "oracle",
+                            "strategy": "replace",
+                        }
+                    }
+                },
+            }
+        }
+    }
+    run_results = {"results": [{"unique_id": unique_id, "status": status}]}
+    manifest_path = artifact_path / "manifest.json"
+    run_results_path = artifact_path / "run_results.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    run_results_path.write_text(json.dumps(run_results), encoding="utf-8")
+    return manifest_path, run_results_path
+
+
 def _patch_oracle(
     monkeypatch: pytest.MonkeyPatch, connection: FakeOracleConnection
 ) -> None:
@@ -146,11 +182,16 @@ def test_ddl_generator_emits_create_statements(tmp_path: Path) -> None:
 def test_publish_reporting_commits_once(tmp_path: Path, monkeypatch) -> None:
     database_path = tmp_path / "pipeline.duckdb"
     _reporting_database(database_path)
+    manifest_path, run_results_path = _dbt_artifacts(tmp_path)
     cursor = FakeOracleCursor({"SUMMARY": {"id", "label"}})
     target = FakeOracleConnection(cursor)
     _patch_oracle(monkeypatch, target)
 
-    result = reporting.publish_reporting(database_path)
+    result = reporting.publish_reporting(
+        database_path,
+        manifest_path=manifest_path,
+        run_results_path=run_results_path,
+    )
 
     assert result == {"summary": 1}
     assert cursor.rows["summary"] == [(1, "value")]
@@ -161,6 +202,7 @@ def test_publish_reporting_commits_once(tmp_path: Path, monkeypatch) -> None:
 def test_publish_reporting_rolls_back_on_failure(tmp_path: Path, monkeypatch) -> None:
     database_path = tmp_path / "pipeline.duckdb"
     _reporting_database(database_path)
+    manifest_path, run_results_path = _dbt_artifacts(tmp_path)
     cursor = FakeOracleCursor(
         {"SUMMARY": {"id", "label"}},
         fail_inserts=True,
@@ -169,7 +211,11 @@ def test_publish_reporting_rolls_back_on_failure(tmp_path: Path, monkeypatch) ->
     _patch_oracle(monkeypatch, target)
 
     with pytest.raises(RuntimeError, match="simulated Oracle failure"):
-        reporting.publish_reporting(database_path)
+        reporting.publish_reporting(
+            database_path,
+            manifest_path=manifest_path,
+            run_results_path=run_results_path,
+        )
 
     assert target.commits == 0
     assert target.rollbacks == 1
@@ -180,11 +226,63 @@ def test_publish_reporting_rejects_missing_oracle_table(
 ) -> None:
     database_path = tmp_path / "pipeline.duckdb"
     _reporting_database(database_path)
+    manifest_path, run_results_path = _dbt_artifacts(tmp_path)
     target = FakeOracleConnection(FakeOracleCursor({}))
     _patch_oracle(monkeypatch, target)
 
     with pytest.raises(RuntimeError, match="make reporting-ddl"):
-        reporting.publish_reporting(database_path)
+        reporting.publish_reporting(
+            database_path,
+            manifest_path=manifest_path,
+            run_results_path=run_results_path,
+        )
 
     assert target.commits == 0
     assert target.rollbacks == 0
+
+
+def test_publish_reporting_requires_successful_dbt_result(tmp_path: Path) -> None:
+    database_path = tmp_path / "pipeline.duckdb"
+    _reporting_database(database_path)
+    manifest_path, run_results_path = _dbt_artifacts(tmp_path, status="error")
+
+    with pytest.raises(RuntimeError, match="was not successful"):
+        reporting.publish_reporting(
+            database_path,
+            manifest_path=manifest_path,
+            run_results_path=run_results_path,
+        )
+
+
+def test_publish_reporting_requires_explicitly_enabled_models(tmp_path: Path) -> None:
+    database_path = tmp_path / "pipeline.duckdb"
+    _reporting_database(database_path)
+    manifest_path, run_results_path = _dbt_artifacts(tmp_path, publish_enabled=False)
+
+    with pytest.raises(RuntimeError, match="no models enabled"):
+        reporting.publish_reporting(
+            database_path,
+            manifest_path=manifest_path,
+            run_results_path=run_results_path,
+        )
+
+
+def test_publish_reporting_ignores_unmarked_reporting_tables(
+    tmp_path: Path, monkeypatch
+) -> None:
+    database_path = tmp_path / "pipeline.duckdb"
+    _reporting_database(database_path)
+    with duckdb.connect(str(database_path)) as connection:
+        connection.execute("CREATE TABLE reporting.internal AS SELECT 2 AS id")
+    manifest_path, run_results_path = _dbt_artifacts(tmp_path)
+    cursor = FakeOracleCursor({"SUMMARY": {"id", "label"}})
+    target = FakeOracleConnection(cursor)
+    _patch_oracle(monkeypatch, target)
+
+    result = reporting.publish_reporting(
+        database_path,
+        manifest_path=manifest_path,
+        run_results_path=run_results_path,
+    )
+
+    assert result == {"summary": 1}
