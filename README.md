@@ -41,7 +41,7 @@ airflow/dags/
     │   ├── airflow_tasks.py     # reusable task chain
     │   ├── ingestion.py         # supplies the dlt filesystem destination
     │   ├── oracle.py            # reporting connection settings
-    │   └── reporting.py         # transactional reporting refresh
+    │   └── reporting.py         # transactional replace/append/merge publication
     └── cwe/
         ├── ingest.py            # CWE-specific append-only dlt source
         └── dbt/                 # CWE-specific dbt project
@@ -299,9 +299,37 @@ project README for the complete variable contract.
 Reporting models opt into Oracle publication with `config.meta.publish`. The generic
 publisher reads that allowlist from the retained dbt manifest, verifies in
 `run_results.json` that every selected model succeeded in the same build, validates
-that each Oracle table and its columns already exist, then replaces all selected
-reporting data in one Oracle transaction. Unmarked DuckDB tables are not published.
-The publisher never executes DDL.
+that each Oracle table and its columns already exist, then publishes all selected
+models in one Oracle transaction. Unmarked relations are not published. Readable
+dbt tables/views are supported; the publisher never executes DDL.
+
+Each model chooses `strategy: replace`, `append`, or `merge`. CWE keeps `replace`.
+Merge uses direct batched `MERGE` without staging tables, requires a scalar
+`unique_key` backed by an enabled/validated Oracle primary/unique constraint, and
+rejects duplicate/null incoming keys. For example:
+
+```yaml
+publish:
+  enabled: true
+  destination: oracle
+  strategy: merge
+  unique_key: [customer_id]
+  update_columns: [name, status] # omit to update all non-key columns; [] inserts only
+```
+
+Absent source keys are not deleted. Deploy suitable key types/indexes yourself;
+the generic DDL generator's CLOB IDs are not valid merge keys. Append inserts the
+supplied relation, so expose only the intended batch in dbt, not the full accumulated
+incremental table. Disable automatic append publication retries unless the project
+has a tested deduplication/reconciliation procedure. Mixed publications containing
+plain append have the same retry limitation. See the
+[publisher guide](docs/plans/shared-publisher.md) for configuration, DDL, and examples.
+
+`ORACLE_REPORTING_BATCH_ROWS` bounds fetched/bound row batches, not bytes or total
+transaction size. The returned per-model count means input rows processed, not final
+target size. Replace retains its target count check; append/merge avoid whole-target
+counts. Merge LOB values need temporary LOB bindings with this driver's SELECT-bind
+behavior, which adds transfer overhead and must be benchmarked with real payloads.
 
 Airflow is the execution-history authority: its task instances retain attempts and
 outcomes, the ingest XCom contains the returned dlt load IDs, and its logs cover dlt,
@@ -318,16 +346,17 @@ guard. After exhausted publication retries, hold later writes until that publica
 is recovered or explicitly abandoned. Stateful transforms require their own tested
 recovery procedure before transform and publication can be rerun together.
 
-The [shared publisher plan](docs/plans/shared-publisher.md) describes the proposed
-addition of append/merge, including large-dataset batching, tests, and operational
-retry guidance. The review follow-up's direct batched merge decision supersedes its
-older staging-table proposal. Only replace is implemented today; these plans do not
-add a dlt/dbt policy-enforcement framework.
+The [shared publisher guide](docs/plans/shared-publisher.md) documents the implemented
+strategies, retry guidance, and local narrow/wide benchmark results. Use
+`make test-publisher` for isolated real Oracle tests and `make benchmark-publisher`
+for opt-in performance measurements. Both load local `.env` credentials and create
+and remove only UUID-prefixed scratch tables; start local Oracle first. Normal unit
+tests skip Oracle tests unless explicitly enabled. Existing CWE data stays unchanged.
 
 The [review follow-up plan](docs/plans/pipeline-review-follow-up.md) records the
 implemented partition-date fix, `all_returned` rename, required freshness/build split,
 docs removal, manual replay/no-new-data handling, and per-task retry overrides
-(sections 1-4). Publisher expansion remains proposed. Backfill-specific work is
+(sections 1-4), plus direct batched merge (section 5). Backfill-specific work is
 deferred until a pipeline needs calendar-partition reprocessing.
 
 Published SQL models use enforced dbt contracts so a column name or type mismatch

@@ -39,7 +39,7 @@ SQLFLUFF_PATHS := \
 	setup setup-notebooks setup-airflow lock-check \
 	setup-runtime \
 	format lint lint-python lint-sql \
-	typecheck test test-unit test-dags coverage \
+	typecheck test test-unit test-dags test-publisher benchmark-publisher coverage \
 	dbt-parse dbt-test dbt-run dbt-build dbt-format \
 	reporting-ddl \
 	airflow-up airflow-password airflow-dags \
@@ -118,6 +118,14 @@ test-unit:
 	$(UV) run pytest tests/unit --ignore=$(AIRFLOW_PYTEST_PATHS)
 	$(AIRFLOW_ENV) $(UV) run --project $(AIRFLOW_PROJECT_DIR) \
 		pytest $(AIRFLOW_PYTEST_PATHS)
+
+test-publisher:
+	RUN_ORACLE_TESTS=1 $(UV) run $(UV_ENV_FILE) \
+		pytest tests/integration/test_publisher_oracle.py -m integration
+
+benchmark-publisher:
+	RUN_ORACLE_TESTS=1 RUN_PUBLISHER_BENCHMARKS=1 $(UV) run $(UV_ENV_FILE) \
+		pytest tests/integration/test_publisher_oracle.py -k benchmark -q -s
 
 coverage:
 	$(UV) run pytest \

@@ -1,0 +1,14 @@
+[0m15:08:34.963448 [debug] [MainThread]: Sending event: {'category': 'dbt', 'action': 'invocation', 'label': 'start', 'context': [<snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x108c4e270>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x10a237750>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x10a237890>]}
+
+
+============================== 15:08:34.966844 | c09a5f08-7a6d-4cb6-a588-e1e737f9bac9 ==============================
+[0m15:08:34.966844 [info ] [MainThread]: Running with dbt=1.12.3
+[0m15:08:34.967210 [debug] [MainThread]: running dbt with arguments {'hints_enabled': 'True', 'maximum_seed_size_mib': '1', 'cache_selected_only': 'False', 'empty': 'None', 'warn_error': 'None', 'partial_parse': 'True', 'profiles_dir': '/Users/dbrumley/projects/cwe-api-dlt/tests/fixtures/publisher', 'introspect': 'True', 'target_path': 'None', 'log_cache_events': 'False', 'fail_fast': 'False', 'use_experimental_parser': 'False', 'log_format': 'default', 'log_path': '/Users/dbrumley/projects/cwe-api-dlt/tests/fixtures/publisher/logs', 'static_parser': 'True', 'send_anonymous_usage_stats': 'True', 'warn_error_options': 'WarnErrorOptionsV2(error=[], warn=[], silence=[])', 'write_json': 'True', 'quiet': 'False', 'no_print': 'None', 'printer_width': '80', 'indirect_selection': 'eager', 'use_colors': 'True', 'debug': 'False', 'invocation_command': 'dbt ', 'version_check': 'True'}
+[0m15:08:35.051812 [debug] [MainThread]: Sending event: {'category': 'dbt', 'action': 'project_id', 'label': 'c09a5f08-7a6d-4cb6-a588-e1e737f9bac9', 'context': [<snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x109190e90>]}
+[0m15:08:35.062695 [info ] [MainThread]: Warning: No packages were found in packages.yml
+[0m15:08:35.063145 [info ] [MainThread]: Warning: No packages were found in packages.yml
+[0m15:08:35.065089 [debug] [MainThread]: Resource report: {"command_name": "deps", "command_success": true, "command_wall_clock_time": 0.16902408, "process_in_blocks": "0", "process_kernel_time": 0.105755, "process_mem_max_rss": "130973696", "process_out_blocks": "0", "process_user_time": 0.982135}
+[0m15:08:35.065428 [debug] [MainThread]: Command `cli deps` succeeded at 15:08:35.065361 after 0.17 seconds
+[0m15:08:35.065638 [debug] [MainThread]: Sending event: {'category': 'dbt', 'action': 'invocation', 'label': 'end', 'context': [<snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x10a469bf0>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x10a46a250>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x10a210050>]}
+[0m15:08:35.065831 [debug] [MainThread]: Flushing usage events
+[0m15:08:35.255898 [debug] [MainThread]: An error was encountered while trying to flush usage events

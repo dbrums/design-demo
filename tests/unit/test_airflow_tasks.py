@@ -1,7 +1,9 @@
 import json
+import logging
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -406,3 +408,25 @@ def test_project_owns_replay_selection_fields():
         ]
         == selection
     )
+
+
+def test_publish_enables_info_logs_in_its_external_interpreter(
+    dag, tmp_path, monkeypatch
+):
+    configure_logging = Mock()
+    publish = Mock(return_value={"summary": 1})
+    monkeypatch.setattr(logging, "basicConfig", configure_logging)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setitem(
+        sys.modules,
+        "support.common.reporting",
+        SimpleNamespace(
+            publish_reporting=publish,
+        ),
+    )
+    result = dag.get_task("publish").python_callable(
+        "fixture.duckdb", str(tmp_path), str(tmp_path), str(tmp_path)
+    )
+    assert result == {"summary": 1}
+    configure_logging.assert_called_once_with(level=logging.INFO)
+    assert publish.call_args.kwargs["manifest_path"] == tmp_path / "manifest.json"

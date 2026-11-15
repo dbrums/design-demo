@@ -119,9 +119,12 @@ def build_pipeline(
         dags_path: str,
         project_root: str,
     ) -> dict[str, Any]:
+        import logging
         import sys
         from pathlib import Path
 
+        # This interpreter has no Airflow logging setup; stderr is task-captured.
+        logging.basicConfig(level=logging.INFO)
         sys.path.insert(0, dags_path)
         sys.path.insert(0, project_root)
         from support.common.reporting import publish_reporting

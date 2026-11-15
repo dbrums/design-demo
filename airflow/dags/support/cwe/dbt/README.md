@@ -81,8 +81,9 @@ the successful transform's output is unchanged. After any later write, including
 failed transform or manual dbt command, publish-only replay is unsupported. Follow the
 [pipeline recovery runbook](../../../../../docs/operations/pipeline-recovery.md).
 
-CWE currently uses transactional `replace`. Planned append/merge support belongs in
-the [shared publisher](../../../../../docs/plans/shared-publisher.md), not in a custom
+CWE uses transactional `replace`, unchanged. The
+[shared publisher](../../../../../docs/plans/shared-publisher.md) also supports append
+and direct batched merge; those belong in publication metadata, not in a custom
 dbt materialization or an ingestion/replay framework. Other projects can use normal
 dbt incremental models and snapshots with project-specific tests/recovery procedures.
 

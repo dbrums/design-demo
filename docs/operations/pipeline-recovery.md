@@ -5,15 +5,15 @@ input. Each pipeline keeps an ordinary dlt ingest script, dbt project, and DAG; 
 author documents the retry/replay behavior appropriate to its sources and models.
 These are operational policies, not a common-code enforcement framework.
 
-The current publisher implements transactional replacement only. See the
-[shared publisher plan](../plans/shared-publisher.md) for proposed append/merge support;
-those strategies will have different retry behavior.
+The publisher supports replace, append, and direct batched merge in one transaction.
+See the [publisher guide](../plans/shared-publisher.md) for configuration and key/DDL
+requirements. Their retry semantics differ; plain append is not idempotent.
 
 Sections 1-4 of the [review follow-up plan](../plans/pipeline-review-follow-up.md) are
 implemented: partition-date selection fixes, required normal-run freshness separate
 from build, no DAG docs generation, manual replay/no-new-data handling, and per-task
-retry overrides. The publisher still supports replace only. The review plan's
-proposed direct batched merge supersedes the older staging-table proposal.
+retry overrides. Section 5's direct batched merge is implemented too, without the
+older staging-table proposal. CWE's replace strategy/schema are unchanged.
 
 ## Freshness, documentation, and no new input
 
@@ -34,9 +34,9 @@ under `runtime/dbt/<dag_id>/<sanitized-run-id>/`.
 An incremental source finding nothing new is not necessarily a failure. After
 successful ingestion with no package, the task logs that outcome, runs normal
 freshness, and skips build/publication. CWE separately requires a snapshot package.
-A completed empty snapshot is different: its load ID identifies an actual input that may legitimately
-produce empty target tables, subject to project tests. Neither case should silently
-fall back to a different/latest load.
+A completed empty snapshot is different: its load ID identifies actual input that
+may legitimately produce empty target tables, subject to project tests. Neither case
+should silently fall back to a different/latest load.
 
 ## Publication replay policy
 
@@ -156,7 +156,7 @@ It does not preserve historical Oracle contents or provide an audit of every com
 state. Treat an error during commit as an unknown outcome until verified or safely
 reapplied; Airflow task failure alone does not prove Oracle rolled back.
 
-When merge is added, incoming DuckDB rows will be sent in bounded batches directly
+For merge, incoming DuckDB rows are sent in bounded batches directly
 to an Oracle `MERGE` through `executemany()`, without a temporary staging table.
 Keep all selected model writes in one transaction by default; batching does not
 mean committing each batch. Commit once after success and roll back pre-commit
@@ -169,13 +169,13 @@ deletion. Staging would be a later measured performance optimization, not a curr
 schema or recovery prerequisite. A commit error still has an uncertain outcome;
 neither a failed Airflow task nor a later rollback proves the commit did not happen.
 
-Plain append will insert exactly the supplied rows; it will not discover deltas or
+Plain append inserts exactly the supplied rows; it does not discover deltas or
 deduplicate retries. A project publishing an accumulated incremental table must first
 expose its intended batch in dbt. Disable automatic publication retries unless the
 project has a tested deduplication/recovery procedure; a uniqueness error alone is
 not proof that every row from a previous attempt was published successfully.
 
-Use ordinary per-task overrides in the DAG when append becomes available:
+Use ordinary per-task overrides in any DAG adopting non-idempotent append:
 
 ```python
 build_pipeline(
@@ -190,6 +190,18 @@ CWE's existing replace retry default is unchanged. Incremental/SCD2 transform re
 safety remains a project responsibility. Task IDs/trigger rules cannot be overridden
 through this argument. Disabling automatic retries is not commit reconciliation:
 inspect an uncertain outcome before a manual retry.
+
+Merge preflight validates input key uniqueness/nullability, compatible key types,
+and an enabled/validated target primary/unique constraint. An invalid model blocks
+all target DML. String keys require binary comparisons; empty strings are null in
+Oracle. Normalize/cast keys in dbt and deploy appropriate target DDL rather than
+disabling these checks. Broader model/data quality remains in dbt tests.
+
+Empty source behavior differs: replace clears the table; append/merge leave it
+unchanged. A zero return value means zero input rows, not an empty Oracle table.
+The publisher does not discover a delta or delete keys missing from a merge batch.
+Do not add per-batch commits to work around transaction-space errors; size/tune the
+publication or design an explicit different transaction boundary first.
 
 Artifacts and logs support investigation but cannot reconstruct published rows without
 appropriate landing history, code, dependencies, reference data, and transform state.

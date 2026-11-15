@@ -1,6 +1,6 @@
 # Plan: address the pipeline design review
 
-Status: sections 1-4 implemented; section 5 remains proposed. It complements the
+Status: sections 1-5 implemented. It complements the
 [shared publisher plan](shared-publisher.md), which owns append/merge development.
 
 Keep normal dlt scripts, dbt projects, and Airflow tasks. Make targeted correctness
@@ -198,6 +198,9 @@ alongside the append example before enabling append in a real pipeline.
 
 ## 5. Start with direct batched merge into Oracle
 
+Implemented with real Oracle integration tests and local narrow/wide benchmarks.
+The shared publisher guide records key/bind requirements and the measured LOB costs.
+
 This decision supersedes the temporary-staging-table approach in the older
 [shared publisher plan](shared-publisher.md). It is a publisher implementation detail,
 not a new pipeline stage.
@@ -235,12 +238,12 @@ initial implementation.
    expose per-task retries. Preserve current CWE semantics and build artifact paths.
    Document manual explicit-load/full-history replay and the no-new-data outcome;
    do not add optional task switches or backfill-specific machinery.
-3. Implement the shared publisher plan; the retry override is required before append
-   onboarding. Apply section 5's direct batched merge decision instead of that
-   document's older staging-table requirements.
-4. Update the README, CWE dbt README, and recovery runbook when behavior actually
-   changes. Include one fixture-based dlt -> dbt -> Oracle smoke test, command/task
-   retry tests, and the publisher plan's representative performance measurements.
+3. Completed: shared publisher replace/append/direct batched merge, with the retry
+   override already available. Section 5's direct merge replaces staging tables.
+4. Completed: README, CWE dbt README, recovery runbook, fixture-based dlt -> dbt view
+   -> Oracle smoke test, task/retry tests, real Oracle strategy/rollback/commit-outcome
+   tests, and local narrow/wide measurements. Production workloads still need their
+   own representative benchmarks and operational recovery procedures.
 
 Existing runtime data is preserved throughout. Historical publish-only replay remains
 operationally restricted to unchanged live input; none of this work makes retained

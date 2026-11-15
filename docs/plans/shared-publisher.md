@@ -1,11 +1,12 @@
-# Plan: expand the shared Oracle publisher
+# Shared Oracle publisher
 
-Status: proposed; only transactional `replace` is implemented today. This replaces
-the former pipeline-recovery implementation plan. Its Phase 1 changes were reverted.
+Status: implemented with transactional `replace`, `append`, and direct batched
+`merge`. The follow-up review superseded the original temporary-staging proposal.
+No staging tables/settings/DDL are used. CWE remains on replace, unchanged.
 
 The [review follow-up plan](pipeline-review-follow-up.md) covers the preceding load
-selection fix, freshness/build/docs separation, and per-task retry overrides. Complete
-its publication retry override before onboarding append pipelines.
+selection fix, freshness/build separation, docs removal, and per-task retry overrides.
+Its native publication retry override is available for append pipelines.
 
 ## Scope
 
@@ -28,15 +29,15 @@ publication package, control table, or run receipt is planned.
 This work extends the existing Oracle implementation. Do not introduce a warehouse
 adapter hierarchy before there is a second concrete warehouse requirement.
 
-## Existing behavior to preserve
+## Existing behavior preserved
 
 `airflow/dags/support/common/reporting.py` reads `meta.publish` from retained dbt
 artifacts, selects successful opted-in models, checks existing Oracle tables/columns,
-and replaces their data in one transaction. It already streams DuckDB rows with
+and publishes their data in one transaction. It streams DuckDB rows with
 `fetchmany()` and sends bounded batches through `executemany()`; reuse that code.
 The publisher performs no DDL. CWE remains on `replace` without configuration changes.
 
-## 1. Extend the existing publication metadata
+## 1. Publication metadata
 
 Keep `enabled`, `destination`, and `strategy`. Add only the settings needed for merge:
 
@@ -49,24 +50,25 @@ config:
       strategy: merge
       unique_key: [customer_id]       # composite keys are allowed
       update_columns: [name, status] # optional; defaults to non-key source columns
-      staging_table: customer_stage  # pre-created Oracle temporary table
 ```
 
 - `replace`: existing delete/insert behavior; no merge settings required.
-- `append`: insert the supplied rows; no keys or staging table required.
+- `append`: insert the supplied rows; no merge keys required.
 - `merge`: match on `unique_key`, insert missing keys, and update the declared
   non-key columns. Omitted target keys remain untouched. An explicit empty
   `update_columns` list means insert missing keys without updating matches.
 
 Insert the model's published columns; preserve existing target values for columns
 excluded from updates. Target-only columns retain their defaults/current behavior.
-Reject unknown strategies, unsafe identifiers, absent merge settings, unknown
-columns, and attempts to update merge keys with clear model-specific errors.
+Unknown strategies/settings, unsafe identifiers, missing/duplicate/unknown merge
+columns, and attempts to update merge keys fail explicitly. Column settings are
+lists; selected model aliases must name distinct Oracle targets. Tables and readable
+views can be publication inputs; the generic DDL generator still lists base tables.
 
 Keep configuration parsing in the current module and extend its small model data
 structure. Use ordinary functions for the three strategies, not a plugin registry.
 
-## 2. Retain replace and add straightforward append
+## 2. Replace and straightforward append
 
 - Share the bounded source reader and Oracle insert/bind code between strategies.
 - `replace` still uses transactional `DELETE`, not runtime `TRUNCATE` or table swaps.
@@ -82,34 +84,58 @@ the project must expose just the intended batch in a publication model, using it
 own SQL/vars/state. Do not add watermarks, arbitrary SQL filters, or source-history
 discovery to the publisher.
 
-## 3. Implement set-based Oracle merge
+For example, an append publication view can expose a single project-owned batch:
 
-Load a pre-created Oracle global temporary staging table in bounded batches, then
-execute one set-based `MERGE` per model. Do not execute a network round trip or a
-separate merge statement for every row.
+```sql
+{{ config(materialized='view', meta={'publish': {
+    'enabled': true, 'destination': 'oracle', 'strategy': 'append'
+}}) }}
 
-Use session-private staging data with `ON COMMIT DELETE ROWS`. A fresh publication
-connection stages and merges in the same transaction; commit/rollback ends that
-attempt's staging lifetime. These tables are temporary transfer buffers, not
-publication control/audit tables. Their definitions must be deployed separately.
-See [Oracle temporary tables](https://docs.oracle.com/en/database/oracle/oracle-database/19/admin/managing-tables.html).
+select event_id, occurred_at, payload
+from {{ ref('event_history') }}
+where source_load_id = '{{ var("publication_load_id") }}'
+```
 
-Give each selected merge model a distinct staging table within the publication and
-reject duplicate staging-table assignments before writes. `ON COMMIT DELETE ROWS`
-does not clear data between models when they share one commit. Validate that staging
-objects are transaction-scoped global temporary tables, not permanent tables or
-session-scoped tables. Separate publication sessions can use the same definitions
-because their staged data is private.
+Apply the project's SQL escaping/selection conventions to real variables. Keep the
+view's dependencies and selected files unchanged through publication and retries.
+
+## 3. Direct batched Oracle merge
+
+Stream bounded batches from DuckDB and call `executemany()` with a bound statement:
+
+```sql
+MERGE INTO customer t
+USING (SELECT :1 AS customer_id, :2 AS name FROM dual) s
+ON (t.customer_id = s.customer_id)
+WHEN MATCHED THEN UPDATE SET t.name = s.name
+WHEN NOT MATCHED THEN INSERT (customer_id, name)
+VALUES (s.customer_id, s.name)
+```
+
+This batches client DML calls, but Oracle executes the merge per parameter set. It
+is not one set-based merge over the entire dataset. No staging objects are required.
 
 Before target DML:
 
-- Validate all selected target/staging tables and required columns/types.
-- Require unique, non-null incoming merge keys; check the staged values so Oracle
-  conversion and comparison semantics are included. Project dbt tests remain the
-  primary place for broader business-data quality checks.
+- Validate all selected targets and required columns/bind types.
+- Require unique, non-null incoming merge keys. Checks scan DuckDB; type checks
+  reject unsafe implicit conversion and numeric scale loss. Empty strings count
+  as null in Oracle. Project dbt tests remain the primary place for broader data
+  quality checks.
 - Require a target primary/unique key constraint on the configured merge keys.
   Deployment owns constraints and indexes; the publisher checks the key is usable.
   This is our integrity policy, not a prerequisite of Oracle's MERGE syntax.
+
+Initial key combinations are integer/decimal -> NUMBER (without scale reduction
+or 39-digit integer rounding), VARCHAR -> VARCHAR2/NVARCHAR2 with binary collation
+and `NLS_COMP=BINARY`, DATE -> DATE, and nonempty BLOB -> RAW. CLOB, padded CHAR,
+floating-point keys, and other unverified key combinations fail explicitly. Cast
+or normalize keys in dbt and deploy appropriate target storage. Payloads can still
+use other supported types, including LOBs and timestamps.
+
+A DuckDB read transaction keeps internal relations consistent across key checks and
+transfer. External-file dependencies remain subject to operational coordination;
+this is not an immutable snapshot or a framework-level writer lock.
 
 Keep keys out of the update assignment list. Merge is source-wins for supplied
 columns, not a version-aware conflict resolver. An older batch can overwrite newer
@@ -121,10 +147,10 @@ merge predicates in this first expansion. Missing rows do not imply deletions.
 
 ## 4. Keep schema preparation separate
 
-Deploy staging tables, key constraints, and indexes through reviewed DDL/migrations;
-the publisher never creates, alters, drops, or truncates tables at runtime. Extend
-`reporting_ddl.py` only as needed to generate reviewable staging/key definitions;
-do not build a schema migration engine.
+Deploy target tables, key constraints, and indexes through reviewed DDL/migrations;
+the publisher never creates, alters, drops, or truncates tables at runtime.
+`reporting_ddl.py` still generates reviewable base-table DDL; there is no schema
+migration engine or staging/key-generation extension in this implementation.
 
 Merge keys need suitable scalar types and indexes. The current CWE DDL and generic
 DDL generator use CLOB for text, including IDs. Do not silently cast/truncate those
@@ -135,6 +161,16 @@ payloads. See [Oracle LOB restrictions](https://docs.oracle.com/en/database/orac
 Keep CWE's schema and replace strategy unchanged. Exercise merge with a separate
 representative fixture rather than altering CWE merely to demonstrate the feature.
 
+For a string merge key, deployment DDL might be:
+
+```sql
+CREATE TABLE customer (
+    customer_id VARCHAR2(128) PRIMARY KEY,
+    name CLOB,
+    status VARCHAR2(30)
+);
+```
+
 ## 5. Transactions, retries, and scale
 
 - Keep one Oracle transaction for the selected models, including mixed strategies.
@@ -144,6 +180,13 @@ representative fixture rather than altering CWE merely to demonstrate the featur
 - Preserve bounded fetching and batch inserts, and tune bind types/sizes for nulls,
   long text/CLOBs, numbers, and dates. Row limits are not byte limits: benchmark
   realistic row widths. Avoid collecting a whole dataset in Python.
+- Bind types follow Oracle metadata, including when the first batch contains only
+  null values. Merge LOB payloads use explicit temporary LOB objects: driver 26.1
+  no longer converts strings automatically for CLOB binds in SELECT expressions.
+  This adds LOB transfer round trips/temp space, not staging tables. LOB objects and
+  Python input are retained in bounded batches. See the
+  [driver issue](https://github.com/oracle/python-oracledb/issues/618) and
+  [LOB guide](https://python-oracledb.readthedocs.io/en/stable/user_guide/lob_data.html).
 - Log strategy, relation/target, input rows, affected rows where available, and
   duration through normal Airflow task logs. Keep the small per-table return value;
   define it as input rows processed, not final target size. Do not invent separate
@@ -153,7 +196,7 @@ representative fixture rather than altering CWE merely to demonstrate the featur
 - Keep alphabetical execution for today's independent tables. If onboarding requires
   foreign-key-related tables, add simple explicit ordering: delete replacement rows
   child-first and insert/upsert parent-first. Do not infer a dependency framework.
-- Benchmark staging load and merge separately, including target indexing and Oracle
+- Benchmark transfer/merge, including target indexing and Oracle
   undo/redo/temp-space needs. Batching limits client memory, not transaction size.
   Consider direct-path/bulk-loading alternatives only if measured results warrant
   their additional deployment and transaction constraints.
@@ -172,17 +215,23 @@ Retry policy remains in the DAG/runbook, not in a new publisher policy engine:
   was lost. A uniqueness violation is not automatically a successful retry. Until
   a concrete pipeline supplies a tested deduplication/recovery procedure, disable
   automatic publication retries for append and reconcile uncertain outcomes manually.
-  The current common chain inherits DAG retry settings; configure those deliberately.
-  Add the review plan's native per-task override before append onboarding. A mixed
+  Configure the common chain's native per-task retry override deliberately. A mixed
   publication containing a non-idempotent append has the same retry limitation.
 
-## Delivery and verification
+```python
+build_pipeline(
+    PIPELINE_SPEC,
+    dags_directory=DAGS_DIR,
+    task_overrides={"publish": {"retries": 0}},
+)
+```
 
-1. Extend metadata parsing and dispatch; retain existing replace tests and behavior.
-2. Add append and shared batch/bind handling with focused unit tests.
-3. Add staging DDL support, keyed set-based merge, and real Oracle integration tests.
-4. Benchmark representative large/wide datasets; document configuration examples,
-   schema preparation, delta-model examples, and per-strategy recovery guidance.
+## Verification
+
+`make test-publisher` runs opt-in real Oracle integration tests using local `.env`
+credentials. Start local Oracle first. Tests create/drop UUID-prefixed scratch
+tables only; existing CWE tables are untouched. Default tests skip Oracle unless
+`RUN_ORACLE_TESTS=1` is explicitly enabled.
 
 Acceptance tests cover insert/update/preserved rows, composite keys, limited/empty
 update lists, null/duplicate keys, Oracle key-type mismatches, empty input, multi-batch
@@ -191,17 +240,41 @@ sources rather than unnecessarily restricting inputs to table materializations;
 their dependencies must remain unchanged during publication, per operational policy.
 Snapshots/SCD2 can feed publication through normal dbt model references.
 
-Use Oracle integration tests for staging isolation/cleanup, constraints, CLOB payloads,
+Use Oracle integration tests for constraints, CLOB payloads,
 and rollback across multiple tables. Test repeated replace/merge with unchanged input,
 and demonstrate append duplication when replayed after a simulated lost commit
 acknowledgment. Do not describe a commit error as proof that nothing was committed.
-No new strategy ships based only on mocked Oracle SQL tests.
-Include rejection of duplicate staging-table assignments and isolation between
-sessions using the same temporary table definition.
+No new strategy ships based only on mocked Oracle SQL tests. A fixture-based dlt ->
+dbt view -> Oracle smoke test uses native dbt artifacts. Tests also cover all-null
+batches followed by long Unicode/decimal/date/timestamp/binary values.
+
+## Local performance baseline
+
+Run `make benchmark-publisher` to print JSON timings for initial/repeated publication.
+Override `PUBLISHER_BENCHMARK_ROWS` (default 10000) and
+`PUBLISHER_BENCHMARK_BATCH_ROWS` (default 1000) for representative workloads. The
+fixture uses a NUMBER primary key and CLOB payloads; append's second run supplies a
+new batch, while replace/merge repeat unchanged input. Scratch tables are removed.
+
+Local baseline, 2026-11-15, Oracle Free 23.26.3, python-oracledb 26.1 thin mode,
+DuckDB 1.5.5, 10,000 rows, batch size 1000 (end-to-end seconds, including commit):
+
+| Strategy | 64-byte initial / repeat | 8192-byte initial / repeat |
+|---|---|---|
+| replace | 0.470 / 0.290 | 2.641 / 2.783 |
+| append | 0.228 / 0.206 | 2.451 / 2.209 |
+| merge | 4.737 / 5.045 | 7.838 / 7.969 |
+
+These synthetic local measurements are not production throughput guarantees.
+Explicit merge LOB creation adds overhead even for narrow CLOBs. Measure real
+indexes, network latency, row widths, undo/redo/temp space, and transaction sizes
+before large-dataset onboarding. Staged/set-based merge or bulk-loading alternatives
+remain possible optimizations only when their added cost is justified by measurement.
 
 ## Deferred until there is a concrete requirement
 
-Partition replacement, delete-missing synchronization, version-aware merge, keyed
-append deduplication/batch replacement, direct-path loading, per-table commits,
+Staged/set-based merge, partition replacement, delete-missing synchronization,
+version-aware merge, keyed append deduplication/batch replacement, direct-path
+loading, per-table commits,
 independent historical publication snapshots, and additional warehouse backends.
 Add these as targeted publisher features when needed, not a generic replay framework.

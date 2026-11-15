@@ -22,9 +22,9 @@ class ReportingTable:
 
 
 def inspect_reporting_tables(
-    connection: Any, schema: str = "reporting"
+    connection: Any, schema: str = "reporting", *, include_views: bool = False
 ) -> tuple[ReportingTable, ...]:
-    """Return deterministic metadata for every base table in a DuckDB schema."""
+    """Inspect base tables, optionally including readable publication views."""
     schema = _identifier(schema)
     names = [
         _identifier(row[0])
@@ -33,10 +33,10 @@ def inspect_reporting_tables(
             SELECT table_name
               FROM information_schema.tables
              WHERE table_schema = ?
-               AND table_type = 'BASE TABLE'
+               AND (table_type = 'BASE TABLE' OR (? AND table_type = 'VIEW'))
              ORDER BY table_name
             """,
-            [schema],
+            [schema, include_views],
         ).fetchall()
     ]
     tables = []

@@ -1,0 +1,8 @@
+publisher_fixture:
+  target: test
+  outputs:
+    test:
+      type: duckdb
+      path: "{{ env_var('DUCKDB_PATH') }}"
+      schema: reporting
+      threads: 1
