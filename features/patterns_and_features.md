@@ -1,3 +1,7 @@
+> Background design notes, not an implementation checklist or additional framework
+> requirements. See the [README](../README.md) for current behavior and the
+> [shared publisher plan](../docs/plans/shared-publisher.md) for the active roadmap.
+
 The design is essentially an on-premises version of a source → object-storage landing → warehouse/lakehouse transformation flow:
 
 ```text
@@ -167,12 +171,13 @@ We removed blanket casts because DuckDB already inferred the correct types. Cast
 
 ## 4. Load selection and predicate pushdown
 
-Airflow passes the exact completed `load_date` and `load_id` from ingest into dbt as variables. The macro in [selected_load.sql](/Users/dbrumley/projects/cwe-api-dlt/airflow/dags/support/cwe/dbt/macros/selected_load.sql:1) compiles them into literal predicates:
+Airflow passes the completed load IDs from ingest into dbt as variables. The macro
+in [selected_load.sql](/Users/dbrumley/projects/cwe-api-dlt/airflow/dags/support/cwe/dbt/macros/selected_load.sql:1)
+compiles them into literal predicates without guessing their date partitions:
 
 ```sql
 where
-    source_rows.load_date = date '2026-11-12'
-    and source_rows.load_id = '1794524555.932553'
+    source_rows.load_id in ('1794524555.932553')
 ```
 
 Literal predicates give DuckDB the clearest opportunity to prune Hive partitions.
@@ -187,7 +192,8 @@ Other selection patterns are possible:
 - Entire history: omit the partition predicate
 - Incremental processing: select loads newer than the model’s recorded high-water mark
 
-The current macro supports exact-load or latest-load selection. Range/history support would be added when a source requires it.
+The current macro supports exact, latest, load-ID sets, date ranges, all history,
+and loads after a high-water mark. Their interpretation belongs to the dbt project.
 
 ## 5. dbt modeling layers
 
@@ -218,7 +224,8 @@ The current reporting models are simple projections, plus one Pandas dataframe m
 - SQL reporting models demonstrate conventional dbt SQL.
 - [weakness_by_abstraction.py](/Users/dbrumley/projects/cwe-api-dlt/airflow/dags/support/cwe/dbt/models/reporting/weakness_by_abstraction.py) demonstrates a dbt Python/Pandas model.
 
-Every base table in DuckDB’s `reporting` schema is considered publishable to Oracle.
+Only successful dbt models explicitly enabled through `config.meta.publish` are
+published to Oracle; schema placement alone does not opt a table into publication.
 
 ## 6. Modeling different change patterns
 
@@ -327,21 +334,23 @@ For deltas, the source and staging model need stable identifiers or checkpoints 
 
 ### Transform retry
 
-Airflow can retry dbt with the same `load_date` and `load_id`, producing the same selected input.
+Airflow can retry dbt with the same selected load IDs, including all date partitions
+containing files for a resumed load. No new attempt date is attached to those IDs.
 
 ### Historical replay
 
 A particular load can be rebuilt by passing its partition values:
 
 ```bash
---vars '{"load_date":"2026-11-12","load_id":"1794524555.932553"}'
+--vars '{"load_selection":{"mode":"exact","load_date":"2026-11-12","load_id":"1794524555.932553"}}'
 ```
 
 A range or the entire history can be replayed with source-specific staging logic.
 
 ### Complete DuckDB rebuild
 
-The DuckDB file can be deleted and recreated from landing:
+CWE's DuckDB file can be recreated from landing. Stateful projects must first define
+how to reconstruct or restore their incremental/snapshot state:
 
 ```text
 Durable landing history → dbt build → new DuckDB
@@ -368,9 +377,8 @@ Likely future extensions are:
 - NFS and later S3-compatible storage;
 - Parquet for larger tabular sources;
 - retention and compaction policies;
-- range-aware and incremental load-selection macros;
 - Delta/Iceberg for sources needing transactional landing merges;
 - per-table incremental Oracle publication for very large reporting tables;
 - deterministic SCD2 models for sources requiring reporting history.
 
-The central principle remains: dlt captures source records into durable, backend-portable landing; dbt owns interpretation of those records; DuckDB is disposable compute; and Oracle is the controlled consumer-facing reporting layer.
+The central principle remains: dlt captures source records into durable, backend-portable landing; dbt owns interpretation and transform state; and Oracle is the controlled consumer-facing reporting layer. Pipeline authors document retry/replay behavior rather than adding common-code enforcement for every source/model combination.

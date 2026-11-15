@@ -10,7 +10,7 @@ from typing import Any
 
 from airflow.sdk import task
 
-MULTIPLE_LOAD_POLICIES = {"last", "all"}
+MULTIPLE_LOAD_POLICIES = {"last", "all_returned"}
 
 
 def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
@@ -29,12 +29,7 @@ def build_pipeline(spec: dict[str, Any], *, dags_directory: Path) -> Any:
         )
     )
     multiple_load_policy = spec.get("multiple_load_policy", "last")
-    if multiple_load_policy not in MULTIPLE_LOAD_POLICIES:
-        supported = ", ".join(sorted(MULTIPLE_LOAD_POLICIES))
-        raise ValueError(
-            f"multiple_load_policy must be one of: {supported}; "
-            f"got {multiple_load_policy!r}"
-        )
+    _validate_multiple_load_policy(multiple_load_policy)
 
     @task.external_python(python=project_python, expect_airflow=False)
     def ingest(
@@ -155,20 +150,18 @@ def _build_load_selection(
     if not isinstance(load_ids, list) or not load_ids:
         raise ValueError("completed load must contain a non-empty load_ids list")
 
-    if multiple_load_policy == "last":
-        load_date = completed_load["load_date"]
-        if not isinstance(load_date, str):
-            raise ValueError("completed load must contain a load_date string")
-        return {
-            "mode": "exact",
-            "load_date": load_date,
-            "load_id": load_ids[-1],
-        }
-    if multiple_load_policy == "all":
-        return {"mode": "load_ids", "load_ids": load_ids}
+    _validate_multiple_load_policy(multiple_load_policy)
+    return {
+        "mode": "load_ids",
+        "load_ids": load_ids[-1:] if multiple_load_policy == "last" else load_ids,
+    }
+
+
+def _validate_multiple_load_policy(policy: str) -> None:
+    if policy in MULTIPLE_LOAD_POLICIES:
+        return
 
     supported = ", ".join(sorted(MULTIPLE_LOAD_POLICIES))
     raise ValueError(
-        f"multiple_load_policy must be one of: {supported}; "
-        f"got {multiple_load_policy!r}"
+        f"multiple_load_policy must be one of: {supported}; got {policy!r}"
     )

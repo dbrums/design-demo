@@ -1,0 +1,16 @@
+version: 2
+
+sources:
+  - name: cwe
+    config:
+      external_location: >-
+        read_json_auto(
+          '{{ env_var("TEST_LANDING_PATH") }}/{name}/load_date=*/load_id=*/*.jsonl',
+          hive_partitioning=true
+        )
+    tables:
+      - name: events
+      - name: _dlt_loads
+        config:
+          external_location: >-
+            read_json_auto('{{ env_var("TEST_LANDING_PATH") }}/_dlt_loads/*.jsonl')

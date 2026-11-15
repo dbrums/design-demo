@@ -1,9 +1,18 @@
 # Pipeline recovery runbook
 
-This policy applies to all pipelines using a shared mutable DuckDB database as live
-publication input. The current publisher implements transactional replacement;
-merge/append rules apply only when their retry-safe implementations are available.
-See the [implementation plan](../plans/pipeline-recovery.md) for planned capabilities.
+This runbook applies to pipelines using a mutable DuckDB database as live publication
+input. Each pipeline keeps an ordinary dlt ingest script, dbt project, and DAG; its
+author documents the retry/replay behavior appropriate to its sources and models.
+These are operational policies, not a common-code enforcement framework.
+
+The current publisher implements transactional replacement only. See the
+[shared publisher plan](../plans/shared-publisher.md) for proposed append/merge support;
+those strategies will have different retry behavior.
+
+Section 1 of the [review follow-up plan](../plans/pipeline-review-follow-up.md) fixes
+partition-date assumptions. The remaining sections propose separate freshness/build/
+docs tasks and per-task retry overrides. The current transform task still runs all
+three dbt commands; independent retries are not implemented yet.
 
 ## Publication replay policy
 
@@ -56,8 +65,16 @@ or independently configured backfills. Operators must coordinate those activitie
 - Clearing ingest can perform another source extraction. Append-only landing may then
   contain the same business observations in different completed loads. Source fetching
   and replaying historical landing are distinct actions.
-- Retry transform with its original resolved input when available. The current code
-  supports ingest-returned load selection; the plan adds a generic frozen resolver.
+- Retry transform with its original input selection when available. The current
+  helper passes ingest-returned IDs using `multiple_load_policy=last|all_returned`;
+  `all_returned` means all IDs returned by ingest, not all landing history. The
+  ingestion policy `all` is not accepted. Other pipelines may
+  supply their own dbt vars/selectors without a generic selection-resolution task.
+- The ingest result retains its attempt-start `load_date` for compatibility, but
+  Airflow's load selection and direct dbt `latest` now use load IDs without that
+  date. This includes files across date partitions for resumed loads. When supplying
+  manual `exact` selections, inspect actual landing paths rather than guessing
+  a partition from completion time; use `load_ids` to select across all dates.
 - Rebuild the required dbt selector and rerun required tests after a partial table
   build. Stateful models require their own proven retry procedure. Never mark a failed
   transform successful solely to release publication.
@@ -73,9 +90,16 @@ It does not preserve historical Oracle contents or provide an audit of every com
 state. Treat an error during commit as an unknown outcome until verified or safely
 reapplied; Airflow task failure alone does not prove Oracle rolled back.
 
-Future merge needs deterministic keys, version/delete rules, and unique incoming data.
-Future append needs stable event/batch identities and handling for already-applied
-records. Do not enable a non-idempotent publication strategy with automatic retries.
+When merge is added, reapplying unchanged deterministic input can converge on the
+same table data, but an old batch can overwrite newer values. Coordinate ordering
+and assess target triggers/side effects in the project's runbook. Missing source
+keys will not imply deletion in the initial merge implementation.
+
+Plain append will insert exactly the supplied rows; it will not discover deltas or
+deduplicate retries. A project publishing an accumulated incremental table must first
+expose its intended batch in dbt. Disable automatic publication retries unless the
+project has a tested deduplication/recovery procedure; a uniqueness error alone is
+not proof that every row from a previous attempt was published successfully.
 
 Artifacts and logs support investigation but cannot reconstruct published rows without
 appropriate landing history, code, dependencies, reference data, and transform state.

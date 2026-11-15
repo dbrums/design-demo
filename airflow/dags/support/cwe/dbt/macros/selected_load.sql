@@ -20,7 +20,6 @@
     {% if execute and flags.WHICH in ['build', 'run', 'test'] %}
         {% set latest_load_query %}
             select
-                cast(inserted_at as date) as load_date,
                 cast(load_id as varchar) as load_id
             from {{ source('cwe', '_dlt_loads') }}
             where status = 0
@@ -34,16 +33,14 @@
             ) }}
         {% endif %}
         {{ return({
-            'mode': 'exact',
-            'load_date': latest_load.columns[0][0],
-            'load_id': latest_load.columns[1][0]
+            'mode': 'load_ids',
+            'load_ids': [latest_load.columns[0][0]]
         }) }}
     {% endif %}
 
     {{ return({
-        'mode': 'exact',
-        'load_date': '1970-01-01',
-        'load_id': '__parse_only__'
+        'mode': 'load_ids',
+        'load_ids': ['__parse_only__']
     }) }}
 {% endmacro %}
 

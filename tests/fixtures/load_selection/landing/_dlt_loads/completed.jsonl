@@ -1,0 +1,3 @@
+{"load_id":"older-load","status":0,"inserted_at":"2026-11-10T12:00:00Z"}
+{"load_id":"resumed-load","status":0,"inserted_at":"2026-11-13T01:00:00Z"}
+{"load_id":"failed-load","status":1,"inserted_at":"2026-11-15T01:00:00Z"}

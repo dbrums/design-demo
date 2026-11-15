@@ -1,0 +1,8 @@
+load_selection_test:
+  target: test
+  outputs:
+    test:
+      type: duckdb
+      path: "{{ env_var('TEST_DATABASE_PATH') }}"
+      schema: main
+      threads: 1

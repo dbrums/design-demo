@@ -5,11 +5,18 @@ destination. `DLT_LANDING_PATH` identifies the `cwe` dataset directory on local 
 NFS, or an S3-compatible object store.
 
 Landing files use Hive-style `load_date` and `load_id` partitions. Airflow passes the
-completed load to dbt as an exact `load_selection`. Staging models compile it into
-literal partition predicates, materialize the snapshot in DuckDB, and then build the
+completed load IDs to dbt as `load_selection: {mode: load_ids, load_ids: [...]}`.
+Staging models compile them into literal load-ID partition predicates, materialize
+the snapshot in DuckDB, and then build the
 `reporting` schema. When `load_selection` is absent, the `selected_load` macro queries
 dlt's flat `_dlt_loads` markers and selects the newest completed load. The
 `cwe_reporting` selector builds and tests the complete product.
+
+Neither Airflow's default `last` policy nor direct dbt `latest` selection assumes a
+data partition date from the attempt/completion clock. A resumed load can span dates.
+Airflow's `all_returned` policy selects every ID returned by that ingestion; `last`
+and `all_returned` are the only accepted ingestion policies. This is distinct from
+dbt's `mode: all`, which selects all retained, completed landing history.
 
 Before the build, Airflow runs source freshness against `_dlt_loads.inserted_at`.
 Markers older than one hour warn and markers older than six hours fail. A successful
@@ -19,13 +26,13 @@ The macro also accepts a `load_selection` dictionary for models that operate on 
 than one load:
 
 ```yaml
-# Select one load explicitly.
+# Select one known date partition of a load explicitly.
 load_selection: {mode: exact, load_date: "2026-11-12", load_id: "123.456"}
 
 # Select every load on an inclusive range of UTC load dates.
 load_selection: {mode: date_range, start_date: "2026-11-01", end_date: "2026-11-30"}
 
-# Select noncontiguous loads.
+# Select loads across every date partition containing their files.
 load_selection: {mode: load_ids, load_ids: ["123.456", "125.789"]}
 
 # Select all retained history.
@@ -37,8 +44,9 @@ load_selection: {mode: after, load_date: "2026-11-12", load_id: "123.456"}
 
 Use `--vars '{load_selection: {mode: latest}}'` to request the default latest-load
 behavior explicitly. Every mode excludes packages without a successful `_dlt_loads`
-marker. Date and exact predicates are literal Hive partition filters, allowing DuckDB
-to prune unrelated directories.
+marker. Load-ID, date, and exact predicates are literal Hive partition filters,
+allowing DuckDB to prune unrelated directories. For cross-date recovery, prefer
+`mode: load_ids`; `exact` intentionally restricts both the ID and date.
 
 Selection only defines which landed rows are visible. A multi-load model must still
 define its own semantics for snapshots, deduplication, upserts, deletes, or SCD2.
@@ -60,11 +68,17 @@ Airflow stores each task attempt under a separate `transform_try_<n>` run direct
 The dbt-generated output is isolated in that directory's `artifacts/` child and
 its `dbt.log` is retained under `logs/`. Airflow retains task attempts, outcomes,
 XCom values, and task logs, so the pipeline does not create a second run receipt.
+These are execution records, not immutable snapshots of DuckDB or Oracle data.
 Airflow's task dependencies prevent publication after a failed transform. Because
 DuckDB is a shared mutable workspace, retrying `publish` alone is permitted only while
 the successful transform's output is unchanged. After any later write, including a
 failed transform or manual dbt command, publish-only replay is unsupported. Follow the
 [pipeline recovery runbook](../../../../../docs/operations/pipeline-recovery.md).
+
+CWE currently uses transactional `replace`. Planned append/merge support belongs in
+the [shared publisher](../../../../../docs/plans/shared-publisher.md), not in a custom
+dbt materialization or an ingestion/replay framework. Other projects can use normal
+dbt incremental models and snapshots with project-specific tests/recovery procedures.
 
 From the repository root, use `make dbt-parse`, `make dbt-run`, `make dbt-build`,
 and `make dbt-test`.

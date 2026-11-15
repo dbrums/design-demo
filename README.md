@@ -9,13 +9,14 @@ CWE API -> dlt -> gzip JSONL landing files
 ```
 
 The landing filesystem is the durable source of truth. It can be a local directory,
-an NFS mount, or an S3-compatible object store. DuckDB is a rebuildable transformation
-workspace, and Oracle is only the final reporting layer.
+an NFS mount, or an S3-compatible object store. DuckDB is the transformation workspace,
+and Oracle is the final reporting layer. The current CWE tables can be rebuilt from
+landing; future stateful dbt projects own their state backup/reconstruction procedures.
 
 The production DAG has three sequential tasks:
 
 1. Run the pipeline-owned dlt source against the filesystem destination.
-2. Run `dbt build`; Airflow supplies the completed load as an exact `load_selection`,
+2. Run `dbt build`; Airflow supplies completed load IDs as `load_selection`,
    and DuckDB reads it directly from the landing files before materializing staging
    and reporting tables.
 3. Replace the Oracle reporting tables in one transaction.
@@ -65,6 +66,12 @@ dbt filters rows through those markers and owns snapshot selection, deduplicatio
 merge, and deletion semantics. For CWE, every extraction is a complete snapshot, so
 dbt selects the newest completed load.
 
+Keep pipeline code ordinary: dlt owns ingestion and its working state, dbt owns SQL,
+selection, materializations, and tests, and Airflow owns scheduling, dependencies,
+retries, and logs. Append-only landing and pipeline-specific retry/replay procedures
+are documented policies, not a common-code enforcement framework. The existing
+task chain is a convenience, not a requirement to restrict dlt/dbt features.
+
 The plain-file filesystem destination implements `append` and `replace`; `merge` falls
 back to append. Pipelines needing current-state merge behavior implement it in dbt
 staging or adopt a transactional table format such as Delta or Iceberg.
@@ -111,10 +118,11 @@ Resource data is gzip-compressed JSONL. The default layout is:
 {table_name}/load_date={YYYY}-{MM}-{DD}/load_id={load_id}/{file_id}.{ext}
 ```
 
-`load_date` is the UTC load-package date. Both it and `load_id` are Hive partition
-columns, allowing DuckDB to skip unrelated landing partitions when a model supplies
-partition predicates. dlt's internal `_dlt_loads` completion markers retain their
-fixed flat layout; dbt derives their load date from `inserted_at`.
+The current common helper sets `load_date` from the UTC ingestion-attempt start.
+Both it and `load_id` are Hive partition columns, allowing DuckDB to skip unrelated
+landing partitions when a model supplies partition predicates. dlt's internal
+`_dlt_loads` completion markers retain their fixed flat layout. dbt uses `inserted_at`
+to order completed loads and check freshness, not to infer their data partition dates.
 
 Set the landing root without changing pipeline code:
 
@@ -161,9 +169,15 @@ make oracle-migrate
 
 The dbt sources use `external_location` expressions that compile to Hive-aware DuckDB
 `read_json_auto` calls over the landing folders. In Airflow, each pipeline's
-`multiple_load_policy` converts the ingest task's completed load IDs into either an
-exact or multi-ID `load_selection` dbt variable. Staging models and source completeness
-tests compile that selection into literal Hive partition predicates. A direct dbt
+`multiple_load_policy=last|all_returned` converts the ingest task's completed load IDs
+into a `load_selection` with `mode: load_ids`: `last` selects only the last returned
+ID, while `all_returned` selects every ID returned by that ingestion. These are the
+only supported ingestion policies; `all` is rejected. For all retained landing
+history, use dbt's separate `load_selection: {mode: all}`.
+
+Staging models and source completeness tests compile the selected load IDs into
+literal Hive partition predicates, without assuming all files share the attempt or
+completion date. A direct dbt
 invocation without `load_selection` uses the `selected_load` macro to find the newest
 `_dlt_loads` marker with `status = 0`.
 
@@ -245,9 +259,18 @@ guard. After exhausted publication retries, hold later writes until that publica
 is recovered or explicitly abandoned. Stateful transforms require their own tested
 recovery procedure before transform and publication can be rerun together.
 
-The [generic pipeline recovery plan](docs/plans/pipeline-recovery.md) describes the
-proposed ingest, selection, materialization, concurrency, and publication contracts for
-future pipelines. Its phased capabilities are separate from today's implementation.
+The [shared publisher plan](docs/plans/shared-publisher.md) describes the proposed
+addition of append and set-based merge, including large-dataset batching, Oracle
+staging/schema preparation, tests, and operational retry guidance. Only replace is
+implemented today; the plan does not add a dlt/dbt policy-enforcement framework.
+
+The [review follow-up plan](docs/plans/pipeline-review-follow-up.md) records the
+implemented partition-date fix and `all_returned` rename. Remaining work covers
+separate freshness/build/docs tasks, pipeline-owned selection and no-data handling,
+per-task retries, and merge staging ownership. It also proposes one DAG with
+normal/replay modes, explicit full-history replay, and native backfills for genuinely
+time-partitioned pipelines. Only section 1 is implemented. Freshness, build, and docs
+currently still share the transform task, and the DAG has no replay parameters yet.
 
 Published SQL models use enforced dbt contracts so a column name or type mismatch
 fails during the dbt build, before Oracle publication. The Pandas reporting model has

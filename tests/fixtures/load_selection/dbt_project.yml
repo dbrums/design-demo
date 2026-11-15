@@ -1,0 +1,8 @@
+name: load_selection_test
+version: '1.0'
+config-version: 2
+profile: load_selection_test
+
+models:
+  load_selection_test:
+    +materialized: table

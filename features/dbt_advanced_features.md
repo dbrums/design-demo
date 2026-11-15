@@ -1,3 +1,10 @@
+> Historical feature discussion, not the current implementation plan. Contracts,
+> manifest-driven publication, artifact retention, and freshness are now implemented.
+> See the [README](../README.md) for current behavior and the
+> [shared publisher plan](../docs/plans/shared-publisher.md) for planned work.
+> The audit-table/run-record suggestion below was not adopted; Airflow and native
+> dbt artifacts remain the execution records, not proof of current warehouse data.
+
 Yes. The highest-value addition would be to make dbt metadata part of the publishing contract, rather than adding metadata only for documentation.
 
 ## Recommended now
