@@ -18,9 +18,12 @@ Airflow's `all_returned` policy selects every ID returned by that ingestion; `la
 and `all_returned` are the only accepted ingestion policies. This is distinct from
 dbt's `mode: all`, which selects all retained, completed landing history.
 
-Before the build, Airflow runs source freshness against `_dlt_loads.inserted_at`.
+Before a normal build, Airflow runs a separate required `freshness` task. It checks
+all sources with freshness configured; this project checks `_dlt_loads.inserted_at`.
 Markers older than one hour warn and markers older than six hours fail. A successful
-Airflow ingestion should therefore be fresh when transformation begins.
+Airflow ingestion should therefore be fresh when transformation begins. A freshness
+error prevents the build/publication, and build retries do not rerun freshness.
+Manual replay bypasses this wall-clock recency gate for intentionally old input.
 
 The macro also accepts a `load_selection` dictionary for models that operate on more
 than one load:
@@ -64,11 +67,14 @@ explicitly enabled models that succeeded according to its `run_results.json`.
 Published SQL models also enforce column contracts; reporting SQL therefore uses
 explicit projections instead of `select *`.
 
-Airflow stores each task attempt under a separate `transform_try_<n>` run directory.
+Airflow stores build attempts under separate `transform_try_<n>` directories and
+freshness attempts under sibling `freshness_try_<n>` directories.
 The dbt-generated output is isolated in that directory's `artifacts/` child and
 its `dbt.log` is retained under `logs/`. Airflow retains task attempts, outcomes,
 XCom values, and task logs, so the pipeline does not create a second run receipt.
 These are execution records, not immutable snapshots of DuckDB or Oracle data.
+The DAG no longer generates a dbt catalog or documentation site. Run `dbt docs
+generate` separately when needed; existing catalogs are left intact.
 Airflow's task dependencies prevent publication after a failed transform. Because
 DuckDB is a shared mutable workspace, retrying `publish` alone is permitted only while
 the successful transform's output is unchanged. After any later write, including a
@@ -90,3 +96,16 @@ through Make when needed:
 make dbt-run \
   DBT_VARS='{"load_selection":{"mode":"exact","load_date":"2026-11-12","load_id":"123.456"}}'
 ```
+
+The same Airflow DAG supports explicit manual replay without extracting again:
+
+```bash
+airflow dags trigger cwe_ingest --conf \
+  '{"run_mode":"replay","load_selection":{"mode":"load_ids","load_ids":["123.456"]}}'
+```
+
+Publication defaults off; add `"publish": true` to intentionally publish the replay.
+The same `cwe_reporting` build/tests run against the configured DuckDB. Replay is not
+an isolated workspace or automatic full refresh. Keep other writers out and follow
+the recovery runbook before publishing historical output. `mode: all` is available
+for history-aware projects, not a valid single-snapshot CWE reporting rebuild.

@@ -9,10 +9,34 @@ The current publisher implements transactional replacement only. See the
 [shared publisher plan](../plans/shared-publisher.md) for proposed append/merge support;
 those strategies will have different retry behavior.
 
-Section 1 of the [review follow-up plan](../plans/pipeline-review-follow-up.md) fixes
-partition-date assumptions. The remaining sections propose separate freshness/build/
-docs tasks and per-task retry overrides. The current transform task still runs all
-three dbt commands; independent retries are not implemented yet.
+Sections 1-4 of the [review follow-up plan](../plans/pipeline-review-follow-up.md) are
+implemented: partition-date selection fixes, required normal-run freshness separate
+from build, no DAG docs generation, manual replay/no-new-data handling, and per-task
+retry overrides. The publisher still supports replace only. The review plan's
+proposed direct batched merge supersedes the older staging-table proposal.
+
+## Freshness, documentation, and no new input
+
+The normal stage flow is `ingest -> freshness -> transform (dbt build) -> publish`,
+with native branch/short-circuit tasks for replay, input, and publication decisions.
+Freshness is a required step on normal runs; each dbt project's source configuration
+determines which checks execute. With no configured freshness checks, the command
+has nothing to check and succeeds with default warning settings. Do not promote the
+no-checks warning to an error if relying on that behavior. A configured freshness
+error blocks build/publication. Retrying build does not rerun freshness.
+
+`dbt docs generate` is removed from the DAG, not moved into another task.
+Generate a documentation site separately if needed. Keep retained build manifests,
+run results, freshness results, and logs; do not delete existing catalogs. Freshness
+and build retain independent `freshness_try_<n>`/`transform_try_<n>` artifacts and logs
+under `runtime/dbt/<dag_id>/<sanitized-run-id>/`.
+
+An incremental source finding nothing new is not necessarily a failure. After
+successful ingestion with no package, the task logs that outcome, runs normal
+freshness, and skips build/publication. CWE separately requires a snapshot package.
+A completed empty snapshot is different: its load ID identifies an actual input that may legitimately
+produce empty target tables, subject to project tests. Neither case should silently
+fall back to a different/latest load.
 
 ## Publication replay policy
 
@@ -83,6 +107,48 @@ or independently configured backfills. Operators must coordinate those activitie
 - Use an isolated DuckDB for exploratory/manual builds. Writing to production DuckDB
   invalidates the operational basis for replaying any earlier publication.
 
+## Historical replay and backfills
+
+Supply explicit selections through the dbt CLI/Make commands or the DAG's manual
+replay configuration. Do not clear ingest as a substitute for replay; it may extract
+again. Manual UI/CLI/API runs without replay configuration still perform normal
+ingestion. Scheduled runs cannot request replay.
+
+Manual replay bypasses ingestion and the normal source-recency gate, builds from
+explicit retained input, and defaults publication to off. Historical input is
+intentionally old; assess its validity through project
+tests and the documented reconstruction procedure, not an expectation of recent
+ingestion. Publication requires intentional opt-in and unchanged validated input.
+
+In a configured Airflow environment, a CWE replay request is:
+
+```bash
+airflow dags trigger cwe_ingest --conf \
+  '{"run_mode":"replay","load_selection":{"mode":"load_ids","load_ids":["123.456"]}}'
+```
+
+Add `"publish": true` to opt in to Oracle publication. A history-aware pipeline can
+instead use `{"run_mode":"replay","load_selection":{"mode":"all"}}`.
+Missing selection or `mode: latest` is rejected before extraction. Each dbt project
+validates the fields/meaning of its explicit selection. The builder accepts the
+project's `dbt_target`, `dbt_vars`, and optional `dbt_selector`; replay does not reset
+the configured DuckDB or automatically add `--full-refresh`.
+
+- `multiple_load_policy=all_returned` means loads returned by one ingestion.
+- `load_selection: {mode: all}` means all retained, completed landing history.
+  Hold that history unchanged during rebuild/retries or use fixed load IDs.
+- Selecting all history does not automatically reconstruct incremental/SCD2 state.
+  Follow the project's initial-state, ordering, and rebuild/restore procedure. Do
+  not blindly add `--full-refresh` or publish old results over newer Oracle data.
+- CWE's current reporting models assume one snapshot. Use explicit load IDs for
+  that product; whole-history models must define their own interpretation.
+
+Backfill-specific integration is deferred until a pipeline actually processes
+calendar partitions. Manual replay covers today's retained-load/history needs; do
+not invent a schedule for CWE (`schedule=None`). If a future pipeline uses native
+Airflow backfill, its author must map run intervals to retained input and coordinate
+normal runs, ordering, and the independently configured backfill concurrency.
+
 ## Publication guarantees and limits
 
 Transactional replace retries with unchanged input converge to the same table data.
@@ -90,16 +156,40 @@ It does not preserve historical Oracle contents or provide an audit of every com
 state. Treat an error during commit as an unknown outcome until verified or safely
 reapplied; Airflow task failure alone does not prove Oracle rolled back.
 
-When merge is added, reapplying unchanged deterministic input can converge on the
-same table data, but an old batch can overwrite newer values. Coordinate ordering
-and assess target triggers/side effects in the project's runbook. Missing source
-keys will not imply deletion in the initial merge implementation.
+When merge is added, incoming DuckDB rows will be sent in bounded batches directly
+to an Oracle `MERGE` through `executemany()`, without a temporary staging table.
+Keep all selected model writes in one transaction by default; batching does not
+mean committing each batch. Commit once after success and roll back pre-commit
+failures. Use suitable keys and indexes, and unique, non-null incoming keys.
+
+Reapplying unchanged deterministic input can converge on the same table data, but
+an old batch can overwrite newer values. Coordinate ordering and assess target
+triggers/side effects in the project's runbook. Missing source keys will not imply
+deletion. Staging would be a later measured performance optimization, not a current
+schema or recovery prerequisite. A commit error still has an uncertain outcome;
+neither a failed Airflow task nor a later rollback proves the commit did not happen.
 
 Plain append will insert exactly the supplied rows; it will not discover deltas or
 deduplicate retries. A project publishing an accumulated incremental table must first
 expose its intended batch in dbt. Disable automatic publication retries unless the
 project has a tested deduplication/recovery procedure; a uniqueness error alone is
 not proof that every row from a previous attempt was published successfully.
+
+Use ordinary per-task overrides in the DAG when append becomes available:
+
+```python
+build_pipeline(
+    PIPELINE_SPEC,
+    dags_directory=DAGS_DIR,
+    task_overrides={"publish": {"retries": 0}},
+)
+```
+
+Other tasks retain their DAG defaults; freshness can be overridden independently.
+CWE's existing replace retry default is unchanged. Incremental/SCD2 transform retry
+safety remains a project responsibility. Task IDs/trigger rules cannot be overridden
+through this argument. Disabling automatic retries is not commit reconciliation:
+inspect an uncertain outcome before a manual retry.
 
 Artifacts and logs support investigation but cannot reconstruct published rows without
 appropriate landing history, code, dependencies, reference data, and transform state.

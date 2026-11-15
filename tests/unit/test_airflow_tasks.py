@@ -1,11 +1,53 @@
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 from airflow.sdk import DAG
-from support.common.airflow_tasks import _build_load_selection, build_pipeline
+from airflow.sdk.bases.skipmixin import SkipMixin
+from airflow.ti_deps.dep_context import DepContext
+from airflow.ti_deps.deps.trigger_rule_dep import TriggerRuleDep
+from jinja2 import Environment
+from support.common.airflow_tasks import (
+    _build_load_selection,
+    _run_options,
+    build_pipeline,
+)
 
 COMPLETED_LOAD = {
     "load_ids": ["123.456", "125.789"],
     "load_date": "2026-11-12",
 }
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def spec(tmp_path):
+    return {
+        "project_root": str(tmp_path),
+        "project_venv": str(PROJECT_ROOT / ".venv"),
+        "landing_dataset": "fixture",
+        "landing_path": str(tmp_path / "landing"),
+        "database_path": str(tmp_path / "fixture.duckdb"),
+        "dbt_project_dir": str(tmp_path / "dbt"),
+        "dbt_selector": "fixture",
+    }
+
+
+@pytest.fixture
+def dag(spec, tmp_path):
+    with DAG("pipeline_test", default_args={"retries": 1}) as dag:
+        build_pipeline(spec, dags_directory=tmp_path)
+    return dag
+
+
+def run_request(conf=None, run_type="manual"):
+    return SimpleNamespace(conf=conf or {}, run_type=run_type)
 
 
 def test_last_load_policy_selects_only_last_load() -> None:
@@ -35,21 +77,20 @@ def test_last_policy_does_not_depend_on_attempt_date(load_date) -> None:
 
 
 @pytest.mark.parametrize("policy", ["last", "all_returned"])
-def test_task_builder_accepts_load_policies(tmp_path, policy) -> None:
-    spec = {
-        "project_root": str(tmp_path),
-        "project_venv": str(tmp_path / ".venv"),
-        "landing_dataset": "fixture",
-        "landing_path": str(tmp_path / "landing"),
-        "database_path": str(tmp_path / "fixture.duckdb"),
-        "dbt_project_dir": str(tmp_path / "dbt"),
-        "dbt_selector": "fixture",
-        "multiple_load_policy": policy,
-    }
+def test_task_builder_accepts_load_policies(tmp_path, spec, policy) -> None:
+    spec["multiple_load_policy"] = policy
     with DAG("load_policy_test") as dag:
         build_pipeline(spec, dags_directory=tmp_path)
 
-    assert set(dag.task_ids) == {"ingest", "transform", "publish"}
+    assert set(dag.task_ids) == {
+        "route",
+        "ingest",
+        "freshness",
+        "select_input",
+        "transform",
+        "should_publish",
+        "publish",
+    }
 
 
 @pytest.mark.parametrize("load_ids", [[], "not-a-list"])
@@ -76,3 +117,292 @@ def test_task_builder_rejects_unsupported_load_policy(tmp_path, policy) -> None:
             },
             dags_directory=tmp_path,
         )
+
+
+@pytest.mark.parametrize("run_type", ["manual", "scheduled"])
+def test_normal_is_default(dag, run_type) -> None:
+    request = run_request(run_type=run_type)
+    assert dag.get_task("route").python_callable(request) == "ingest"
+    assert dag.get_task("select_input").python_callable(COMPLETED_LOAD, request) == {
+        "mode": "load_ids",
+        "load_ids": ["125.789"],
+    }
+    assert dag.get_task("should_publish").python_callable("artifacts", request)
+
+
+@pytest.mark.parametrize("publish", [None, False, True])
+def test_replay_requires_opt_in_to_publish(dag, publish) -> None:
+    conf = {"run_mode": "replay", "load_selection": {"mode": "all"}}
+    if publish is not None:
+        conf["publish"] = publish
+    request = run_request(conf)
+    assert dag.get_task("route").python_callable(request) == "select_input"
+    assert dag.get_task("select_input").python_callable(None, request) == {
+        "mode": "all"
+    }
+    assert dag.get_task("should_publish").python_callable("artifacts", request) is (
+        publish is True
+    )
+
+
+@pytest.mark.parametrize(
+    "conf,run_type",
+    [
+        ({"run_mode": "typo"}, "manual"),
+        ({"run_mode": "replay"}, "manual"),
+        ({"run_mode": "replay", "load_selection": {"mode": "latest"}}, "manual"),
+        ({"run_mode": "replay", "load_selection": {"mode": "all"}}, "scheduled"),
+        ({"load_selection": {"mode": "all"}}, "manual"),
+        ({"publish": "false"}, "manual"),
+    ],
+)
+def test_invalid_requests_fail_before_ingestion(dag, conf, run_type) -> None:
+    with pytest.raises(ValueError):
+        dag.get_task("route").python_callable(run_request(conf, run_type))
+
+
+def test_no_new_package_skips_all_downstream_tasks_after_freshness(dag, monkeypatch):
+    gate = dag.get_task("select_input")
+    skipped = Mock()
+    monkeypatch.setattr(SkipMixin, "skip", skipped)
+    assert "freshness" in gate.upstream_task_ids
+    gate.op_args = ({"load_ids": []},)
+    result = gate.execute(
+        {
+            "dag_run": run_request(),
+            "task": gate,
+            "ti": SimpleNamespace(map_index=-1),
+        }
+    )
+    assert result is None
+    assert {t.task_id for t in skipped.call_args.kwargs["tasks"]} == {
+        "transform",
+        "should_publish",
+        "publish",
+    }
+
+
+@pytest.mark.parametrize(
+    "branch,skipped_ids",
+    [
+        ("ingest", set()),
+        ("select_input", {"ingest"}),
+    ],
+)
+def test_native_branch_keeps_join_on_normal_and_replay_paths(
+    dag, monkeypatch, branch, skipped_ids
+):
+    skipped = Mock()
+    monkeypatch.setattr(SkipMixin, "_set_state_to_skipped", skipped)
+    route = dag.get_task("route")
+    route.skip_all_except(
+        SimpleNamespace(task=route, map_index=-1, xcom_push=Mock()), branch
+    )
+    assert {task_id for task_id, _ in skipped.call_args.args[0]} == skipped_ids
+
+
+@pytest.mark.parametrize(
+    "failed_task,replay",
+    [
+        ("ingest", False),
+        ("freshness", False),
+        ("transform", False),
+        ("transform", True),
+    ],
+)
+def test_failures_propagate_to_the_publish_leaf(dag, failed_task, replay):
+    states = {task_id: "success" for task_id in dag.task_ids}
+    if replay:
+        states.update(ingest="skipped", freshness="skipped")
+    states[failed_task] = "failed"
+    for task in dag.topological_sort():
+        if task.task_id == failed_task:
+            continue
+        ti = SimpleNamespace(
+            task=task,
+            dag_id=dag.dag_id,
+            run_id="test",
+            region_index=-1,
+            get_dagrun=lambda **_: None,
+        )
+        ti.set_state = lambda state, task_id=task.task_id, **_: (
+            states.update({task_id: state}) or True
+        )
+        finished = [
+            SimpleNamespace(
+                task_id=t.task_id,
+                task=t,
+                state=states[t.task_id],
+                map_index=-1,
+                region_index=-1,
+            )
+            for t in task.upstream_list
+        ]
+        context = DepContext(finished_tis=finished, flag_upstream_failed=True)
+        list(TriggerRuleDep()._get_dep_statuses(ti, context, session=None))
+    assert states["publish"] == "upstream_failed"
+
+
+def test_completed_empty_snapshot_is_not_treated_as_no_package(dag):
+    assert dag.get_task("select_input").python_callable(
+        {"load_ids": ["empty-snapshot"], "row_count": 0}, run_request()
+    ) == {"mode": "load_ids", "load_ids": ["empty-snapshot"]}
+
+
+def test_build_only_replay_skips_publication_after_success(dag, monkeypatch):
+    gate = dag.get_task("should_publish")
+    gate.op_args = ("successful-build/artifacts",)
+    skipped = Mock()
+    monkeypatch.setattr(SkipMixin, "skip", skipped)
+    assert (
+        gate.execute(
+            {
+                "task": gate,
+                "ti": SimpleNamespace(map_index=-1),
+                "dag_run": run_request(
+                    {"run_mode": "replay", "load_selection": {"mode": "all"}}
+                ),
+            }
+        )
+        is False
+    )
+    assert {t.task_id for t in skipped.call_args.kwargs["tasks"]} == {"publish"}
+
+
+def test_task_retries_can_be_overridden_independently(spec, tmp_path):
+    with DAG("retry_test", default_args={"retries": 1}) as dag:
+        build_pipeline(
+            spec,
+            dags_directory=tmp_path,
+            task_overrides={
+                "publish": {"retries": 0},
+                "freshness": {"retries": 3},
+            },
+        )
+    assert dag.get_task("publish").retries == 0
+    assert dag.get_task("freshness").retries == 3
+    assert dag.get_task("ingest").retries == dag.get_task("transform").retries == 1
+
+
+def test_task_overrides_cannot_bypass_dependencies(spec, tmp_path):
+    with pytest.raises(ValueError, match="trigger rules"):
+        build_pipeline(
+            spec,
+            dags_directory=tmp_path,
+            task_overrides={
+                "publish": {"trigger_rule": "all_done"},
+            },
+        )
+
+
+def test_dbt_commands_are_separate_and_preserve_build_xcom(dag):
+    freshness = dag.get_task("freshness").python_callable(COMPLETED_LOAD)
+    build = dag.get_task("transform").python_callable({"mode": "all"})
+    assert "source freshness" in freshness and "--select" not in freshness
+    assert "freshness_try_" in freshness and "transform_try_" not in freshness
+    assert " build " in build and "freshness" not in build and "docs" not in build
+    assert "transform_try_" in build
+    assert 'echo "$DBT_TARGET_PATH"' in build
+    publish = dag.get_task("publish")
+    assert publish.op_args[1].operator is dag.get_task("transform")
+    assert dag.get_task("transform").upstream_task_ids == {"select_input"}
+
+
+@pytest.mark.parametrize("stale_source", [False, True], ids=["no-checks", "stale"])
+def test_generated_commands_execute_with_nondefault_target(
+    spec, tmp_path, stale_source
+):
+    project = tmp_path / "project"
+    shutil.copytree(PROJECT_ROOT / "tests/fixtures/load_selection", project)
+    (project / "macros").mkdir()
+    shutil.copyfile(
+        PROJECT_ROOT / "airflow/dags/support/cwe/dbt/macros/selected_load.sql",
+        project / "macros/selected_load.sql",
+    )
+    if stale_source:
+        sources = project / "models/sources.yml"
+        sources.write_text(
+            sources.read_text().replace(
+                "      - name: _dlt_loads\n        config:\n",
+                "      - name: _dlt_loads\n        config:\n"
+                "          loaded_at_field: inserted_at\n"
+                "          freshness:\n"
+                "            error_after: {count: 1, period: minute}\n",
+            )
+        )
+    spec.update(
+        dbt_project_dir=str(project),
+        dbt_target="test",
+        dbt_selector="",
+        dbt_vars={"fixture_note": "quotes ' and spaces"},
+    )
+    with DAG("dbt_command_test") as dag:
+        build_pipeline(spec, dags_directory=tmp_path)
+    env = {
+        **os.environ,
+        **dag.get_task("transform").env,
+        "TEST_DATABASE_PATH": str(tmp_path / "dbt.duckdb"),
+        "TEST_LANDING_PATH": str(project / "landing"),
+        "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
+    }
+    request = run_request(
+        {
+            "run_mode": "replay",
+            "load_selection": {"mode": "all"},
+        }
+    )
+    selection = dag.get_task("select_input").python_callable(None, request)
+    for task_id, argument, tries in [
+        ("freshness", {"load_ids": []}, [1]),
+        ("transform", selection, [1, 2]),
+    ]:
+        for attempt in tries:
+            command = dag.get_task(task_id).python_callable(argument)
+            command = (
+                Environment()
+                .from_string(command)
+                .render(
+                    run_id="manual:test+run", ti=SimpleNamespace(try_number=attempt)
+                )
+            )
+            result = subprocess.run(
+                ["bash", "-c", command],
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+            if stale_source:
+                assert task_id == "freshness"
+                assert result.returncode != 0, result.stdout + result.stderr
+                results = json.loads(
+                    next(
+                        (tmp_path / "runtime/dbt/fixture").rglob("sources.json")
+                    ).read_text()
+                )
+                assert results["results"][0]["status"] == "error"
+                assert not list(tmp_path.rglob("run_results.json"))
+                return
+            assert result.returncode == 0, result.stdout + result.stderr
+            artifacts = Path(result.stdout.strip().splitlines()[-1])
+            assert artifacts.parent.name == f"{task_id}_try_{attempt}"
+            assert (artifacts.parent / "logs/dbt.log").is_file()
+            if task_id == "transform":
+                results = json.loads((artifacts / "run_results.json").read_text())
+                assert all(r["status"] == "success" for r in results["results"])
+                assert results["args"]["target"] == "test"
+                assert results["args"]["vars"]["load_selection"] == selection
+                assert results["args"]["vars"]["fixture_note"] == "quotes ' and spaces"
+                assert artifacts.parent.parent.name == "manual_test_run"
+                assert not (artifacts / "catalog.json").exists()
+
+
+def test_project_owns_replay_selection_fields():
+    selection = {"mode": "project_specific", "batch": "kept-by-dbt"}
+    assert (
+        _run_options({"run_mode": "replay", "load_selection": selection}, "manual")[
+            "load_selection"
+        ]
+        == selection
+    )

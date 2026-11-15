@@ -13,13 +13,19 @@ an NFS mount, or an S3-compatible object store. DuckDB is the transformation wor
 and Oracle is the final reporting layer. The current CWE tables can be rebuilt from
 landing; future stateful dbt projects own their state backup/reconstruction procedures.
 
-The production DAG has three sequential tasks:
+Normal DAG runs perform four stages, with small native Airflow control-flow tasks:
 
 1. Run the pipeline-owned dlt source against the filesystem destination.
-2. Run `dbt build`; Airflow supplies completed load IDs as `load_selection`,
+2. Run `dbt source freshness` for all configured source checks.
+3. Run `dbt build`; Airflow supplies completed load IDs as `load_selection`,
    and DuckDB reads it directly from the landing files before materializing staging
    and reporting tables.
-3. Replace the Oracle reporting tables in one transaction.
+4. Replace the Oracle reporting tables in one transaction.
+
+Manual replay bypasses ingestion/freshness and builds from an explicit retained-input
+selection. Publication defaults off for replay. Successful incremental ingestion with
+no new package still checks freshness, then skips build/publication; CWE's snapshot
+entrypoint requires a load package.
 
 Airflow supplies task status, retries, and logs. dlt's filesystem `_dlt_loads` files
 identify completed loads, so the POC does not add another ingestion control table.
@@ -29,7 +35,7 @@ Direct dbt runs default to the newest completed load.
 
 ```text
 airflow/dags/
-├── main/cwe/cwe_ingest.py       # three-task Airflow DAG
+├── main/cwe/cwe_ingest.py       # normal/replay Airflow DAG
 └── support/
     ├── common/
     │   ├── airflow_tasks.py     # reusable task chain
@@ -71,6 +77,26 @@ selection, materializations, and tests, and Airflow owns scheduling, dependencie
 retries, and logs. Append-only landing and pipeline-specific retry/replay procedures
 are documented policies, not a common-code enforcement framework. The existing
 task chain is a convenience, not a requirement to restrict dlt/dbt features.
+
+`PIPELINE_SPEC` accepts `dbt_target` (default `dev`), ordinary project `dbt_vars`, and
+an optional `dbt_selector`; without a selector, dbt builds the project's full graph.
+The task's input selection overrides `dbt_vars.load_selection`. CWE exposes the
+target through `CWE_DBT_TARGET`. Each dbt project validates its own selection fields.
+To customize native operator settings independently, use:
+
+```python
+build_pipeline(
+    PIPELINE_SPEC,
+    dags_directory=DAGS_DIR,
+    task_overrides={"publish": {"retries": 0}, "freshness": {"retries": 2}},
+)
+```
+
+Overrides apply to `ingest`, `freshness`, `transform`, and `publish`, preserving DAG
+defaults otherwise; task IDs/trigger rules remain fixed to protect dependencies.
+CWE keeps its existing replace retry default. Before future plain-append onboarding,
+disable publish retries unless a tested idempotency/reconciliation procedure exists.
+Disabling retries alone does not resolve an uncertain commit outcome.
 
 The plain-file filesystem destination implements `append` and `replace`; `merge` falls
 back to append. Pipelines needing current-state merge behavior implement it in dbt
@@ -183,13 +209,46 @@ invocation without `load_selection` uses the `selected_load` macro to find the n
 
 Each staging model materializes its selected file rows in DuckDB. Downstream reporting
 models query DuckDB tables only. If the DuckDB file is missing, `dbt build` recreates
-it from landing. Airflow first checks freshness of the completed-load markers, then
-runs the build and generates the dbt catalog. Each Airflow run retains its manifest,
-build results, catalog, and freshness artifacts under
-`runtime/dbt/<dag_id>/<run_id>/transform_try_<n>/artifacts/` for longer-term
-storage. dbt's log for the attempt is retained alongside them under `logs/`.
-Attempt-specific directories prevent a transform retry from overwriting the prior
-attempt's artifacts or log.
+it from landing. A separate required `freshness` task checks all configured sources
+before the normal build. A source freshness error blocks the build; retrying build
+does not rerun freshness. With no source freshness configured, the command succeeds
+without running checks under the default warning settings. Do not turn dbt's
+no-checks warning into an error if relying on this behavior.
+
+Each Airflow run retains build manifests/results under
+`runtime/dbt/<dag_id>/<run_id>/transform_try_<n>/artifacts/`, with dbt logs alongside
+under `logs/`. Freshness artifacts/logs use the sibling `freshness_try_<n>` directory.
+Run IDs have `:` and `+` replaced by `_`. Attempt-specific directories prevent retries
+from overwriting previous output. The DAG does not run `dbt docs generate`; generate
+documentation separately if needed. Existing runtime files/catalogs are preserved.
+
+## Replay retained landing input through Airflow
+
+Manual UI/CLI/API runs default to normal ingestion. Supply JSON configuration to
+request replay, for example through the UI's run configuration or the CLI in the
+configured Airflow environment:
+
+```bash
+airflow dags trigger cwe_ingest --conf \
+  '{"run_mode":"replay","load_selection":{"mode":"load_ids","load_ids":["123.456"]}}'
+```
+
+This skips ingestion/freshness, builds/tests the same project selector, and does not
+publish. Add `"publish": true` only when intentionally publishing that replay.
+Replay requires an explicit selection and rejects `latest`; scheduled runs cannot
+request replay. It does not automatically reset state or add `--full-refresh`.
+
+For a history-aware project's DAG, whole-history replay uses:
+
+```json
+{"run_mode":"replay","load_selection":{"mode":"all"},"publish":false}
+```
+
+CWE reporting represents one snapshot, so use a known snapshot's load IDs instead
+of `all`. Replay writes the configured DuckDB even when publication is off; coordinate
+other writers and use a clean/isolated database when the project's rebuild procedure
+requires it. Keep selected landing history unchanged during retries, particularly for
+`all`/date-range selections. See the [recovery runbook](docs/operations/pipeline-recovery.md).
 
 ## Run ingest and dbt directly
 
@@ -260,17 +319,16 @@ is recovered or explicitly abandoned. Stateful transforms require their own test
 recovery procedure before transform and publication can be rerun together.
 
 The [shared publisher plan](docs/plans/shared-publisher.md) describes the proposed
-addition of append and set-based merge, including large-dataset batching, Oracle
-staging/schema preparation, tests, and operational retry guidance. Only replace is
-implemented today; the plan does not add a dlt/dbt policy-enforcement framework.
+addition of append/merge, including large-dataset batching, tests, and operational
+retry guidance. The review follow-up's direct batched merge decision supersedes its
+older staging-table proposal. Only replace is implemented today; these plans do not
+add a dlt/dbt policy-enforcement framework.
 
 The [review follow-up plan](docs/plans/pipeline-review-follow-up.md) records the
-implemented partition-date fix and `all_returned` rename. Remaining work covers
-separate freshness/build/docs tasks, pipeline-owned selection and no-data handling,
-per-task retries, and merge staging ownership. It also proposes one DAG with
-normal/replay modes, explicit full-history replay, and native backfills for genuinely
-time-partitioned pipelines. Only section 1 is implemented. Freshness, build, and docs
-currently still share the transform task, and the DAG has no replay parameters yet.
+implemented partition-date fix, `all_returned` rename, required freshness/build split,
+docs removal, manual replay/no-new-data handling, and per-task retry overrides
+(sections 1-4). Publisher expansion remains proposed. Backfill-specific work is
+deferred until a pipeline needs calendar-partition reprocessing.
 
 Published SQL models use enforced dbt contracts so a column name or type mismatch
 fails during the dbt build, before Oracle publication. The Pandas reporting model has

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +42,9 @@ def run_ingest(
         load_context = f"; load IDs: {', '.join(load_ids)}" if load_ids else ""
         raise RuntimeError(f"dlt ingest completed with failed load jobs{load_context}")
     if not load_ids:
-        raise RuntimeError("dlt ingest completed without a load ID")
+        logging.getLogger(__name__).info(
+            "dlt ingest completed without a new load package"
+        )
     return {
         "load_ids": load_ids,
         "load_date": load_datetime.date().isoformat(),

@@ -63,7 +63,10 @@ def run_ingest(
         destination=destination,
         dataset_name=dataset_name,
     )
-    return pipeline.run(cwe_source())
+    result = pipeline.run(cwe_source())
+    if not getattr(result, "loads_ids", None):
+        raise RuntimeError("CWE snapshot ingest completed without a load ID")
+    return result
 
 
 def main() -> None:

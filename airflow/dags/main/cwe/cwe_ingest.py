@@ -31,6 +31,7 @@ PIPELINE_SPEC = {
     "dbt_project_dir": str(DAGS_DIR / "support" / "cwe" / "dbt"),
     "dbt_runs_dir": str(PROJECT_ROOT / "runtime" / "dbt" / DAG_ID),
     "dbt_selector": "cwe_reporting",
+    "dbt_target": os.environ.get("CWE_DBT_TARGET", "dev"),
     "database_path": str(DATABASE),
     "pipelines_dir": str(PIPELINES_DIR),
     "project_venv": str(PROJECT_VENV),

@@ -1,6 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import dlt
 import pytest
 from support.common import ingestion
 
@@ -74,3 +75,39 @@ def test_failed_dlt_jobs_fail_the_ingest_task(
             pipelines_dir=tmp_path / "pipelines",
             dataset_name="cwe",
         )
+
+
+@pytest.mark.parametrize("result", [None, SimpleNamespace(loads_ids=[])])
+def test_successful_ingest_without_a_package_returns_empty_ids(
+    tmp_path, monkeypatch, result
+) -> None:
+    monkeypatch.setattr(ingestion, "_load_callable", lambda _: lambda **__: result)
+    result = ingestion.run_ingest(
+        ingest_callable="fixture:run_ingest",
+        landing_url=str(tmp_path / "landing"),
+        pipelines_dir=tmp_path / "pipelines",
+        dataset_name="fixture",
+    )
+    assert result["load_ids"] == []
+
+
+def test_unchanged_incremental_dlt_source_returns_no_package(
+    tmp_path, monkeypatch
+) -> None:
+    @dlt.resource(write_disposition="append")
+    def events(cursor=dlt.sources.incremental("id")):  # noqa: B008
+        yield {"id": 1}
+
+    def entrypoint(**kwargs):
+        pipeline = dlt.pipeline(pipeline_name="no_new_data", **kwargs)
+        return pipeline.run(events())
+
+    monkeypatch.setattr(ingestion, "_load_callable", lambda _: entrypoint)
+    kwargs = {
+        "ingest_callable": "fixture:run_ingest",
+        "landing_url": str(tmp_path / "landing"),
+        "pipelines_dir": tmp_path / "pipelines",
+        "dataset_name": "fixture",
+    }
+    assert ingestion.run_ingest(**kwargs)["load_ids"]
+    assert ingestion.run_ingest(**kwargs)["load_ids"] == []
