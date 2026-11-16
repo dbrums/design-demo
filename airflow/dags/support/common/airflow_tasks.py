@@ -117,7 +117,6 @@ def build_pipeline(
         database_path: str,
         artifacts_path: str,
         dags_path: str,
-        project_root: str,
     ) -> dict[str, Any]:
         import logging
         import sys
@@ -126,7 +125,6 @@ def build_pipeline(
         # This interpreter has no Airflow logging setup; stderr is task-captured.
         logging.basicConfig(level=logging.INFO)
         sys.path.insert(0, dags_path)
-        sys.path.insert(0, project_root)
         from support.common.reporting import publish_reporting
 
         artifacts = Path(artifacts_path)
@@ -149,7 +147,6 @@ def build_pipeline(
         spec["database_path"],
         transformed,
         dags_path,
-        spec["project_root"],
     )
     publication_requested >> published
     return published

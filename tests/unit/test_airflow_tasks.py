@@ -425,7 +425,7 @@ def test_publish_enables_info_logs_in_its_external_interpreter(
         ),
     )
     result = dag.get_task("publish").python_callable(
-        "fixture.duckdb", str(tmp_path), str(tmp_path), str(tmp_path)
+        "fixture.duckdb", str(tmp_path), str(tmp_path)
     )
     assert result == {"summary": 1}
     configure_logging.assert_called_once_with(level=logging.INFO)

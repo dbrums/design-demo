@@ -191,17 +191,28 @@ safety remains a project responsibility. Task IDs/trigger rules cannot be overri
 through this argument. Disabling automatic retries is not commit reconciliation:
 inspect an uncertain outcome before a manual retry.
 
-Merge preflight validates input key uniqueness/nullability, compatible key types,
-and an enabled/validated target primary/unique constraint. An invalid model blocks
-all target DML. String keys require binary comparisons; empty strings are null in
-Oracle. Normalize/cast keys in dbt and deploy appropriate target DDL rather than
-disabling these checks. Broader model/data quality remains in dbt tests.
+Merge preflight validates configured columns and input key uniqueness/nullability,
+including empty string/byte keys. Zero-row target queries check selected objects
+and columns and supply native bind types. Detected errors block all target DML.
+
+Deployment owns compatible types/precision, enabled/validated target primary/unique
+constraints, indexes, and matching key equality/collation semantics; these are not
+revalidated by the publisher. Normalize/cast keys in dbt and verify the contract in
+pipeline-specific deployment/integration tests. A precision or equality mismatch
+can silently lose values or match the wrong rows, even if runtime preflight passes.
+There is no runtime key-type whitelist. Broader data quality remains in dbt tests.
 
 Empty source behavior differs: replace clears the table; append/merge leave it
 unchanged. A zero return value means zero input rows, not an empty Oracle table.
 The publisher does not discover a delta or delete keys missing from a merge batch.
 Do not add per-batch commits to work around transaction-space errors; size/tune the
 publication or design an explicit different transaction boundary first.
+
+Replace assumes controlled targets without concurrent replacement writers or
+unexpected row-changing triggers. No strategy performs a final whole-target count
+check. Successful DML/commit is the success criterion; any required reconciliation
+is a separate operational check. Native file/JSON/Oracle errors are not wrapped in
+custom artifact/schema exceptions.
 
 Artifacts and logs support investigation but cannot reconstruct published rows without
 appropriate landing history, code, dependencies, reference data, and transform state.

@@ -305,8 +305,10 @@ dbt tables/views are supported; the publisher never executes DDL.
 
 Each model chooses `strategy: replace`, `append`, or `merge`. CWE keeps `replace`.
 Merge uses direct batched `MERGE` without staging tables, requires a scalar
-`unique_key` backed by an enabled/validated Oracle primary/unique constraint, and
-rejects duplicate/null incoming keys. For example:
+`unique_key`, and rejects duplicate/null incoming keys. Deployment must provide an
+enabled/validated Oracle primary/unique constraint, target-compatible model values,
+and matching key comparison semantics; the publisher does not revalidate that
+deployment contract on every run. For example:
 
 ```yaml
 publish:
@@ -327,9 +329,12 @@ plain append have the same retry limitation. See the
 
 `ORACLE_REPORTING_BATCH_ROWS` bounds fetched/bound row batches, not bytes or total
 transaction size. The returned per-model count means input rows processed, not final
-target size. Replace retains its target count check; append/merge avoid whole-target
-counts. Merge LOB values need temporary LOB bindings with this driver's SELECT-bind
+target size. No strategy counts/reconciles the entire target after writing. Target
+column descriptions supply native bind types, without a custom compatibility matrix.
+Merge LOB values need temporary LOB bindings with this driver's SELECT-bind
 behavior, which adds transfer overhead and must be benchmarked with real payloads.
+Only opted-in source relations are inspected; unrelated tables/views do not affect
+publication. Missing objects/columns and malformed artifacts raise native errors.
 
 Airflow is the execution-history authority: its task instances retain attempts and
 outcomes, the ingest XCom contains the returned dlt load IDs, and its logs cover dlt,

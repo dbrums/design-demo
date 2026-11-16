@@ -2,9 +2,11 @@ import json
 from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import duckdb
+import oracledb
 import pytest
 from support.common import reporting
 from support.common.reporting import _reporting_batches
@@ -38,7 +40,7 @@ class FakeOracleCursor:
         self.columns = columns
         self.fail_inserts = fail_inserts
         self.rows = {name.lower(): [] for name in columns}
-        self.result: list[tuple[Any, ...]] = []
+        self.description = []
         self.rowcount = 0
         self.statements: list[str] = []
         self.bind_sizes = ()
@@ -46,21 +48,25 @@ class FakeOracleCursor:
     def execute(self, sql: str, **parameters: Any) -> None:
         normalized = " ".join(sql.split())
         self.statements.append(normalized)
-        if normalized.startswith("SELECT object_type FROM user_objects"):
-            name = parameters["name"]
-            self.result = [("TABLE",)] if name in self.columns else []
-        elif normalized.startswith("SELECT lower(column_name)"):
-            name = parameters["name"]
-            self.result = [
-                (column, "NUMBER" if column == "id" else "CLOB", 22, None, None)
-                for column in sorted(self.columns[name])
+        if normalized.endswith("WHERE 1 = 0"):
+            projection, relation = normalized.removeprefix("SELECT ").split(" FROM ")
+            name = relation.split()[0].upper()
+            if name not in self.columns:
+                raise oracledb.DatabaseError("ORA-00942: table or view does not exist")
+            columns = projection.split(", ")
+            if set(columns) - self.columns[name]:
+                raise oracledb.DatabaseError("ORA-00904: invalid identifier")
+            self.description = [
+                SimpleNamespace(
+                    type_code=oracledb.DB_TYPE_NUMBER
+                    if column == "id"
+                    else oracledb.DB_TYPE_CLOB
+                )
+                for column in columns
             ]
         elif normalized.startswith("DELETE FROM"):
             name = normalized.split()[2]
             self.rows[name] = []
-        elif normalized.startswith("SELECT count(*) FROM"):
-            name = normalized.split()[3]
-            self.result = [(len(self.rows[name]),)]
         else:
             raise AssertionError(f"Unexpected Oracle SQL: {sql}")
 
@@ -73,12 +79,6 @@ class FakeOracleCursor:
 
     def setinputsizes(self, *args: Any) -> None:
         self.bind_sizes = args
-
-    def fetchone(self) -> tuple[Any, ...] | None:
-        return self.result[0] if self.result else None
-
-    def fetchall(self) -> list[tuple[Any, ...]]:
-        return self.result
 
 
 class FakeOracleConnection:
@@ -245,7 +245,7 @@ def test_publish_reporting_rejects_missing_oracle_table(
     target = FakeOracleConnection(FakeOracleCursor({}))
     _patch_oracle(monkeypatch, target)
 
-    with pytest.raises(RuntimeError, match="make reporting-ddl"):
+    with pytest.raises(oracledb.DatabaseError, match="ORA-00942"):
         reporting.publish_reporting(
             database_path,
             manifest_path=manifest_path,
@@ -282,13 +282,14 @@ def test_publish_reporting_requires_explicitly_enabled_models(tmp_path: Path) ->
         )
 
 
+@pytest.mark.parametrize("unmarked_name", ["internal", '"unrelated table"'])
 def test_publish_reporting_ignores_unmarked_reporting_tables(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, unmarked_name
 ) -> None:
     database_path = tmp_path / "pipeline.duckdb"
     _reporting_database(database_path)
     with duckdb.connect(str(database_path)) as connection:
-        connection.execute("CREATE TABLE reporting.internal AS SELECT 2 AS id")
+        connection.execute(f"CREATE TABLE reporting.{unmarked_name} AS SELECT 2 AS id")
     manifest_path, run_results_path = _dbt_artifacts(tmp_path)
     cursor = FakeOracleCursor({"SUMMARY": {"id", "label"}})
     target = FakeOracleConnection(cursor)
@@ -322,8 +323,8 @@ def test_publish_empty_and_repeated_inputs(tmp_path, monkeypatch, strategy):
         database, manifest_path=manifest, run_results_path=results
     ) == {"summary": 0}
     assert len(cursor.rows["summary"]) == (0 if strategy == "replace" else 2)
+    assert not any("count(*)" in sql for sql in cursor.statements)
     if strategy == "append":
-        assert not any("count(*)" in sql for sql in cursor.statements)
         assert not any(sql.startswith("DELETE") for sql in cursor.statements)
 
 
@@ -356,14 +357,7 @@ def test_merge_sql_uses_one_bound_source_with_optional_updates(updates):
         ("id",),
         None if updates is None else tuple(updates),
     )
-    table = ReportingTable(
-        "summary",
-        (
-            ReportingColumn("id", "INTEGER"),
-            ReportingColumn("label", "VARCHAR"),
-        ),
-    )
-    sql = reporting._merge_sql(model, table)
+    sql = reporting._merge_sql(model, ("id", "label"))
     assert "USING (SELECT :1 AS id, :2 AS label FROM dual)" in sql
     assert "ON (t.id = s.id)" in sql
     assert "INSERT (id, label) VALUES (s.id, s.label)" in sql
@@ -426,3 +420,33 @@ def test_rollback_error_does_not_hide_the_original_publication_failure(
         reporting.publish_reporting(
             database, manifest_path=manifest, run_results_path=results
         )
+
+
+def test_target_description_preserves_column_order_and_native_bind_types():
+    cursor = FakeOracleCursor({"SUMMARY": {"id", "label"}})
+    assert reporting._target_types(cursor, "summary", ("label", "id")) == (
+        oracledb.DB_TYPE_CLOB,
+        oracledb.DB_TYPE_NUMBER,
+    )
+    assert cursor.statements == ["SELECT label, id FROM summary WHERE 1 = 0"]
+
+
+@pytest.mark.parametrize("size", ["0", "-1"])
+def test_reporting_batches_reject_nonpositive_limits(monkeypatch, size):
+    monkeypatch.setenv("ORACLE_REPORTING_BATCH_ROWS", size)
+    with pytest.raises(ValueError, match="greater than zero"):
+        list(_reporting_batches(FakeRows([("keep",)])))
+
+
+def test_missing_artifacts_raise_native_file_error(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        reporting._published_models(
+            tmp_path / "missing.json", tmp_path / "results.json"
+        )
+
+
+def test_malformed_artifacts_raise_native_json_error(tmp_path):
+    artifact = tmp_path / "malformed.json"
+    artifact.write_text("not json")
+    with pytest.raises(json.JSONDecodeError):
+        reporting._published_models(artifact, tmp_path / "results.json")

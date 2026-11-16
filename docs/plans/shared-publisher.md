@@ -36,6 +36,8 @@ artifacts, selects successful opted-in models, checks existing Oracle tables/col
 and publishes their data in one transaction. It streams DuckDB rows with
 `fetchmany()` and sends bounded batches through `executemany()`; reuse that code.
 The publisher performs no DDL. CWE remains on `replace` without configuration changes.
+It inspects only opted-in source relations, not every table/view in their schemas.
+Native dbt artifact structure is trusted; file/JSON errors propagate unchanged.
 
 ## 1. Publication metadata
 
@@ -117,21 +119,38 @@ is not one set-based merge over the entire dataset. No staging objects are requi
 
 Before target DML:
 
-- Validate all selected targets and required columns/bind types.
-- Require unique, non-null incoming merge keys. Checks scan DuckDB; type checks
-  reject unsafe implicit conversion and numeric scale loss. Empty strings count
-  as null in Oracle. Project dbt tests remain the primary place for broader data
-  quality checks.
-- Require a target primary/unique key constraint on the configured merge keys.
-  Deployment owns constraints and indexes; the publisher checks the key is usable.
-  This is our integrity policy, not a prerequisite of Oracle's MERGE syntax.
+- Describe each selected source and its published target columns. A zero-row Oracle
+  query validates target object/column availability and supplies native driver bind
+  types; missing objects/columns raise native database errors. No type-name mapping,
+  data dictionary queries, or separate compatibility matrix are maintained.
+- Require valid merge-column names and unique, non-null incoming keys. These checks
+  scan DuckDB, including empty string/byte keys that become null in Oracle. They
+  remain publisher safeguards; a target constraint alone cannot reject successive
+  incoming merges of the same key. Broader business-data quality remains in dbt.
 
-Initial key combinations are integer/decimal -> NUMBER (without scale reduction
-or 39-digit integer rounding), VARCHAR -> VARCHAR2/NVARCHAR2 with binary collation
-and `NLS_COMP=BINARY`, DATE -> DATE, and nonempty BLOB -> RAW. CLOB, padded CHAR,
-floating-point keys, and other unverified key combinations fail explicitly. Cast
-or normalize keys in dbt and deploy appropriate target storage. Payloads can still
-use other supported types, including LOBs and timestamps.
+### Deployment/model contract
+
+The publisher assumes these conditions are established by reviewed DDL, dbt models,
+and pipeline-specific deployment/integration tests, not revalidated on every run:
+
+- Target tables already exist and their columns accept the model's values. Types,
+  lengths, numeric precision/scale, and timestamp precision must preserve the
+  intended values, especially keys. Avoid implicit casts or rounding in merge keys.
+- An enabled, validated primary/unique constraint exactly covers the declared merge
+  keys, with appropriate indexes. This remains our integrity policy, not a runtime
+  publisher check or a prerequisite of Oracle's MERGE syntax.
+- Key equality agrees between DuckDB and Oracle: normalize keys in dbt and choose
+  matching target comparison/collation/session semantics. Binary string comparisons
+  are the simplest convention. For example, a case-insensitive target can collapse
+  `A` and `a` even if DuckDB's duplicate check treats them as distinct.
+- Replacement targets are controlled: no concurrent replacement writers or unexpected
+  row-changing triggers. The publisher does not reconcile final table row counts.
+
+There is no hardcoded key-type whitelist. Compatible DATE, RAW, TIMESTAMP, numeric,
+and string keys are covered by integration tests; other combinations are a pipeline
+author's responsibility to verify. Incorrect precision or equality rules can cause
+incorrect matches or silent value loss, not just a clean SQL exception. Merely passing
+runtime preflight is not proof that deployment satisfies this contract.
 
 A DuckDB read transaction keeps internal relations consistent across key checks and
 transfer. External-file dependencies remain subject to operational coordination;
@@ -180,8 +199,8 @@ CREATE TABLE customer (
 - Preserve bounded fetching and batch inserts, and tune bind types/sizes for nulls,
   long text/CLOBs, numbers, and dates. Row limits are not byte limits: benchmark
   realistic row widths. Avoid collecting a whole dataset in Python.
-- Bind types follow Oracle metadata, including when the first batch contains only
-  null values. Merge LOB payloads use explicit temporary LOB objects: driver 26.1
+- Bind types come directly from `cursor.description`, including when the first batch
+  contains only null values. Merge LOB payloads use explicit temporary LOB objects: driver 26.1
   no longer converts strings automatically for CLOB binds in SELECT expressions.
   This adds LOB transfer round trips/temp space, not staging tables. LOB objects and
   Python input are retained in bounded batches. See the
@@ -191,8 +210,9 @@ CREATE TABLE customer (
   duration through normal Airflow task logs. Keep the small per-table return value;
   define it as input rows processed, not final target size. Do not invent separate
   insert/update counts if the driver supplies only an aggregate.
-- Avoid whole-target row counts for append/merge. Preserve replace's count check
-  initially; evaluate its cost with representative datasets.
+- Do not count/reconcile the whole target after any strategy, including replace.
+  Successful batched DML and commit define publication success. Perform any required
+  reconciliation separately; the return value always means input rows processed.
 - Keep alphabetical execution for today's independent tables. If onboarding requires
   foreign-key-related tables, add simple explicit ordering: delete replacement rows
   child-first and insert/upsert parent-first. Do not infer a dependency framework.
@@ -234,19 +254,21 @@ tables only; existing CWE tables are untouched. Default tests skip Oracle unless
 `RUN_ORACLE_TESTS=1` is explicitly enabled.
 
 Acceptance tests cover insert/update/preserved rows, composite keys, limited/empty
-update lists, null/duplicate keys, Oracle key-type mismatches, empty input, multi-batch
-streaming, and mixed-strategy rollback. Include readable dbt views as publication
+update lists, null/duplicate/empty keys, native missing-object/column errors, empty
+input, multi-batch streaming, and mixed-strategy rollback. Include readable dbt views as publication
 sources rather than unnecessarily restricting inputs to table materializations;
 their dependencies must remain unchanged during publication, per operational policy.
 Snapshots/SCD2 can feed publication through normal dbt model references.
 
-Use Oracle integration tests for constraints, CLOB payloads,
+Use Oracle integration tests with deployed key constraints, CLOB payloads,
 and rollback across multiple tables. Test repeated replace/merge with unchanged input,
 and demonstrate append duplication when replayed after a simulated lost commit
 acknowledgment. Do not describe a commit error as proof that nothing was committed.
 No new strategy ships based only on mocked Oracle SQL tests. A fixture-based dlt ->
 dbt view -> Oracle smoke test uses native dbt artifacts. Tests also cover all-null
-batches followed by long Unicode/decimal/date/timestamp/binary values.
+batches followed by long Unicode/decimal/date/timestamp/binary values. Zero batch
+limits must fail and roll back, never silently empty a replacement target. Tests no
+longer expect a generic runtime type/constraint/collation validation engine.
 
 ## Local performance baseline
 
@@ -256,7 +278,8 @@ Override `PUBLISHER_BENCHMARK_ROWS` (default 10000) and
 fixture uses a NUMBER primary key and CLOB payloads; append's second run supplies a
 new batch, while replace/merge repeat unchanged input. Scratch tables are removed.
 
-Local baseline, 2026-11-15, Oracle Free 23.26.3, python-oracledb 26.1 thin mode,
+Pre-simplification local baseline, 2026-11-15, Oracle Free 23.26.3,
+python-oracledb 26.1 thin mode (includes the former replace count/schema checks),
 DuckDB 1.5.5, 10,000 rows, batch size 1000 (end-to-end seconds, including commit):
 
 | Strategy | 64-byte initial / repeat | 8192-byte initial / repeat |

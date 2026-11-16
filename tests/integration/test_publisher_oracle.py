@@ -174,7 +174,6 @@ def test_empty_input_and_repetition(workspace, strategy):
     [
         ("SELECT NULL::INTEGER AS id, 'null' AS label", "non-null"),
         ("SELECT 1 AS id, 'duplicate' AS label FROM range(4)", "duplicate incoming"),
-        ("SELECT '1' AS id, 'implicit conversion' AS label", "incompatible merge key"),
     ],
 )
 def test_merge_rejects_bad_keys_before_any_target_write(workspace, query, error):
@@ -192,43 +191,31 @@ def test_merge_rejects_bad_keys_before_any_target_write(workspace, query, error)
 
 
 @pytest.mark.parametrize(
-    "key_type,key_value,error",
+    "key_type,key_value",
     [
-        ("CLOB", "'key'", "incompatible merge key"),
-        ("VARCHAR2(20)", "''", "non-null"),
-        ("NUMBER(10,0)", "1.25::DECIMAL(10,2)", "lose numeric scale"),
-        (
-            "NUMBER",
-            "100000000000000000000000000000000000000::HUGEINT",
-            "exactly representable",
-        ),
+        ("VARCHAR2(20)", "''"),
+        ("RAW(16)", "''::BLOB"),
     ],
 )
-def test_merge_rejects_unsafe_key_storage(workspace, key_type, key_value, error):
+def test_merge_rejects_oracle_empty_keys(workspace, key_type, key_value):
     w = workspace
-    key_constraint = " PRIMARY KEY" if key_type != "CLOB" else ""
-    name = w.target("keytype", f"id {key_type}{key_constraint}, label VARCHAR2(100)")
+    name = w.target("keytype", f"id {key_type} PRIMARY KEY, label VARCHAR2(100)")
     w.model(name, f"SELECT {key_value} AS id, 'value' AS label", key=["id"])
-    with pytest.raises(ValueError, match=error):
+    with pytest.raises(ValueError, match="non-null"):
         w.publish()
 
 
-@pytest.mark.parametrize("case", ["constraint", "unknown-column"])
-def test_merge_requires_existing_unique_constraint_and_columns(workspace, case):
+@pytest.mark.parametrize("case", ["key", "update"])
+def test_merge_rejects_unknown_columns(workspace, case):
     w = workspace
-    name = w.target("config", "id NUMBER, label VARCHAR2(100)")
+    name = w.target("config", "id NUMBER PRIMARY KEY, label VARCHAR2(100)")
     w.model(
         name,
         "SELECT 1 AS id, 'value' AS label",
-        key=["id"],
-        updates=["missing"] if case == "unknown-column" else None,
+        key=["missing"] if case == "key" else ["id"],
+        updates=["missing"] if case == "update" else None,
     )
-    with pytest.raises(
-        ValueError,
-        match="unknown merge columns"
-        if case == "unknown-column"
-        else "primary/unique constraint",
-    ):
+    with pytest.raises(ValueError, match="unknown merge columns"):
         w.publish()
 
 
@@ -237,13 +224,55 @@ def test_merge_requires_existing_unique_constraint_and_columns(workspace, case):
     [
         ("DATE", "DATE '2026-11-15'"),
         ("RAW(16)", "'\\x01\\x02'::BLOB"),
+        ("TIMESTAMP(6)", "TIMESTAMP '2026-11-15 12:34:56.123456'"),
+        ("NUMBER(20,4)", "123456789.1234::DECIMAL(20,4)"),
+        ("VARCHAR2(100)", "'unicode 日本語'"),
     ],
 )
-def test_date_and_raw_merge_keys(workspace, key_type, expression):
+def test_deployed_scalar_merge_keys(workspace, key_type, expression):
     w = workspace
     name = w.target("scalar", f"id {key_type} PRIMARY KEY, label VARCHAR2(100)")
     w.model(name, f"SELECT {expression} AS id, 'value' AS label", key=["id"])
     assert w.publish() == w.publish() == {name: 1}
+
+
+@pytest.mark.parametrize("missing", ["table", "column"])
+def test_native_target_description_errors_precede_all_writes(workspace, missing):
+    w = workspace
+    first = w.target("a_replace", "id NUMBER, label VARCHAR2(100)")
+    second = (
+        w.target("z_missing", "id NUMBER")
+        if missing == "column"
+        else first + "_missing"
+    )
+    w.cursor.execute(f"INSERT INTO {first} VALUES (99, 'keep')")
+    w.connection.commit()
+    for name in [first, second]:
+        w.model(name, "SELECT 1 AS id, 'new' AS label", "replace")
+    with pytest.raises(
+        oracledb.DatabaseError,
+        match="ORA-00904" if missing == "column" else "ORA-00942",
+    ):
+        w.publish()
+    assert w.rows(first) == [(99, "keep")]
+
+
+@pytest.mark.parametrize("strategy", ["replace", "append", "merge"])
+def test_zero_batch_limit_cannot_publish_empty_data(workspace, monkeypatch, strategy):
+    w = workspace
+    name = w.target("batch", "id NUMBER PRIMARY KEY, label VARCHAR2(100)")
+    w.cursor.execute(f"INSERT INTO {name} VALUES (99, 'keep')")
+    w.connection.commit()
+    w.model(
+        name,
+        "SELECT 1 AS id, 'new' AS label",
+        strategy,
+        key=["id"] if strategy == "merge" else None,
+    )
+    monkeypatch.setenv("ORACLE_REPORTING_BATCH_ROWS", "0")
+    with pytest.raises(ValueError, match="greater than zero"):
+        w.publish()
+    assert w.rows(name) == [(99, "keep")]
 
 
 def test_mixed_strategy_failure_rolls_back_prior_models_and_batches(workspace):

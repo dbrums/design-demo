@@ -22,9 +22,9 @@ class ReportingTable:
 
 
 def inspect_reporting_tables(
-    connection: Any, schema: str = "reporting", *, include_views: bool = False
+    connection: Any, schema: str = "reporting"
 ) -> tuple[ReportingTable, ...]:
-    """Inspect base tables, optionally including readable publication views."""
+    """Inspect base tables for reviewable deployment DDL."""
     schema = _identifier(schema)
     names = [
         _identifier(row[0])
@@ -33,10 +33,10 @@ def inspect_reporting_tables(
             SELECT table_name
               FROM information_schema.tables
              WHERE table_schema = ?
-               AND (table_type = 'BASE TABLE' OR (? AND table_type = 'VIEW'))
+               AND table_type = 'BASE TABLE'
              ORDER BY table_name
             """,
-            [schema, include_views],
+            [schema],
         ).fetchall()
     ]
     tables = []

@@ -200,6 +200,10 @@ alongside the append example before enabling append in a real pipeline.
 
 Implemented with real Oracle integration tests and local narrow/wide benchmarks.
 The shared publisher guide records key/bind requirements and the measured LOB costs.
+Subsequent simplification uses native column descriptions and checks only selected
+relations. Type/precision/collation compatibility and target key constraints are
+deployment/model policy; merge input duplicate/null checks remain in the publisher.
+There is no runtime compatibility matrix or whole-target count reconciliation.
 
 This decision supersedes the temporary-staging-table approach in the older
 [shared publisher plan](shared-publisher.md). It is a publisher implementation detail,
