@@ -235,15 +235,14 @@ Retry policy remains in the DAG/runbook, not in a new publisher policy engine:
   was lost. A uniqueness violation is not automatically a successful retry. Until
   a concrete pipeline supplies a tested deduplication/recovery procedure, disable
   automatic publication retries for append and reconcile uncertain outcomes manually.
-  Configure the common chain's native per-task retry override deliberately. A mixed
+  Configure native per-task retries deliberately. A mixed
   publication containing a non-idempotent append has the same retry limitation.
 
+Keep the handles returned by the keyword-argument `build_pipeline(...)` call as
+`tasks`, then configure publication inside the DAG definition:
+
 ```python
-build_pipeline(
-    PIPELINE_SPEC,
-    dags_directory=DAGS_DIR,
-    task_overrides={"publish": {"retries": 0}},
-)
+tasks["publish"].retries = 0
 ```
 
 ## Verification

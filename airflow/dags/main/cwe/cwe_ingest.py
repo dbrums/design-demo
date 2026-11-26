@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from airflow.sdk import dag
-from support.common.airflow_tasks import build_pipeline
+from support.common.pipeline import build_pipeline
 
 DAG_ID = "cwe_ingest"
 DAGS_DIR = Path(__file__).resolve().parents[2]
@@ -22,22 +22,6 @@ PIPELINES_DIR = Path(
     )
 )
 
-PIPELINE_SPEC = {
-    "project_root": str(PROJECT_ROOT),
-    "ingest_callable": "support.cwe.ingest:run_ingest",
-    "landing_url": LANDING_URL,
-    "landing_dataset": LANDING_DATASET,
-    "landing_path": f"{LANDING_URL}/{LANDING_DATASET}",
-    "dbt_project_dir": str(DAGS_DIR / "support" / "cwe" / "dbt"),
-    "dbt_runs_dir": str(PROJECT_ROOT / "runtime" / "dbt" / DAG_ID),
-    "dbt_selector": "cwe_reporting",
-    "dbt_target": os.environ.get("CWE_DBT_TARGET", "dev"),
-    "database_path": str(DATABASE),
-    "pipelines_dir": str(PIPELINES_DIR),
-    "project_venv": str(PROJECT_VENV),
-    "multiple_load_policy": "last",
-}
-
 
 @dag(
     dag_id=DAG_ID,
@@ -52,7 +36,21 @@ PIPELINE_SPEC = {
     tags=["cwe", "class-c"],
 )
 def cwe_ingest() -> None:
-    build_pipeline(PIPELINE_SPEC, dags_directory=DAGS_DIR)
+    build_pipeline(
+        dags_directory=DAGS_DIR,
+        ingest_callable="support.cwe.ingest:run_ingest",
+        landing_url=LANDING_URL,
+        landing_dataset=LANDING_DATASET,
+        landing_path=f"{LANDING_URL}/{LANDING_DATASET}",
+        dbt_project_dir=str(DAGS_DIR / "support" / "cwe" / "dbt"),
+        dbt_runs_dir=str(PROJECT_ROOT / "runtime" / "dbt" / DAG_ID),
+        dbt_selector="cwe_reporting",
+        dbt_target=os.environ.get("CWE_DBT_TARGET", "dev"),
+        database_path=str(DATABASE),
+        pipelines_dir=str(PIPELINES_DIR),
+        project_venv=str(PROJECT_VENV),
+        multiple_load_policy="last",
+    )
 
 
 cwe_ingest()

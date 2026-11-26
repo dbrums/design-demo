@@ -182,20 +182,20 @@ expose its intended batch in dbt. Disable automatic publication retries unless t
 project has a tested deduplication/recovery procedure; a uniqueness error alone is
 not proof that every row from a previous attempt was published successfully.
 
-Use ordinary per-task overrides in any DAG adopting non-idempotent append:
+Use ordinary per-task settings in any DAG adopting non-idempotent append. Keep
+the handles returned by its keyword-argument `build_pipeline(...)` call as `tasks`,
+then configure publication before leaving the DAG definition:
 
 ```python
-build_pipeline(
-    PIPELINE_SPEC,
-    dags_directory=DAGS_DIR,
-    task_overrides={"publish": {"retries": 0}},
-)
+tasks["publish"].retries = 0
 ```
 
 Other tasks retain their DAG defaults; freshness can be overridden independently.
 CWE's existing replace retry default is unchanged. Incremental/SCD2 transform retry
-safety remains a project responsibility. Task IDs/trigger rules cannot be overridden
-through this argument. Disabling automatic retries is not commit reconciliation:
+safety remains a project responsibility. Custom DAGs can instead import the tasks
+directly from `support.common.airflow_tasks` and configure `.override(retries=0)`
+before task creation. Keep the required success dependencies when changing wiring
+or trigger rules. Disabling automatic retries is not commit reconciliation:
 inspect an uncertain outcome before a manual retry.
 
 Merge preflight validates configured columns and input key uniqueness/nullability,

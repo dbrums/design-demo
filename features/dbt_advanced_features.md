@@ -40,7 +40,7 @@ After `dbt build`, `meta` is available in `target/manifest.json`. The publisher 
 
 This would replace the convention “everything in `reporting` gets published” with an explicit model-level contract. dbt compiles arbitrary `meta` values into its manifest and documentation. [dbt `meta` documentation](https://docs.getdbt.com/reference/resource-configs/meta)
 
-Keep operational details in `PIPELINE_SPEC` when they apply to an entire pipeline. Use model metadata for model-specific behavior. For example, Oracle credentials belong outside dbt, while whether `weakness` is publishable belongs on the model.
+Keep pipeline-wide operational details in the DAG configuration and builder arguments. Use model metadata for model-specific behavior. For example, Oracle credentials belong outside dbt, while whether `weakness` is publishable belongs on the model.
 
 ### 2. Contracts on published models
 

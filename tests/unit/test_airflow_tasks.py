@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -11,10 +12,12 @@ from unittest.mock import Mock
 import pytest
 from airflow.sdk import DAG
 from airflow.sdk.bases.skipmixin import SkipMixin
+from airflow.serialization.serialized_objects import DagSerialization
 from airflow.ti_deps.dep_context import DepContext
 from airflow.ti_deps.deps.trigger_rule_dep import TriggerRuleDep
 from jinja2 import Environment
-from support.common.airflow_tasks import (
+from support.common.airflow_tasks import dbt, ingest, publish
+from support.common.pipeline import (
     _build_load_selection,
     _run_options,
     build_pipeline,
@@ -29,27 +32,37 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def spec(tmp_path):
-    return {
-        "project_root": str(tmp_path),
-        "project_venv": str(PROJECT_ROOT / ".venv"),
-        "landing_dataset": "fixture",
-        "landing_path": str(tmp_path / "landing"),
-        "database_path": str(tmp_path / "fixture.duckdb"),
-        "dbt_project_dir": str(tmp_path / "dbt"),
-        "dbt_selector": "fixture",
-    }
+def pipeline_options(tmp_path):
+    return dict(
+        project_venv=str(PROJECT_ROOT / ".venv"),
+        ingest_callable="support.fixture.ingest:run_ingest",
+        landing_url=str(tmp_path / "landing"),
+        landing_dataset="fixture",
+        landing_path=str(tmp_path / "landing/fixture"),
+        pipelines_dir=str(tmp_path / "dlt"),
+        database_path=str(tmp_path / "fixture.duckdb"),
+        dbt_project_dir=str(tmp_path / "dbt"),
+        dbt_runs_dir=str(tmp_path / "runtime/dbt/fixture"),
+        dbt_selector="fixture",
+    )
 
 
 @pytest.fixture
-def dag(spec, tmp_path):
+def dag(pipeline_options, tmp_path):
     with DAG("pipeline_test", default_args={"retries": 1}) as dag:
-        build_pipeline(spec, dags_directory=tmp_path)
+        build_pipeline(**pipeline_options, dags_directory=tmp_path)
     return dag
 
 
 def run_request(conf=None, run_type="manual"):
     return SimpleNamespace(conf=conf or {}, run_type=run_type)
+
+
+def render_dbt_command(task, *, selection=None):
+    task.render_template_fields(
+        {"ti": SimpleNamespace(task=task, xcom_pull=Mock(return_value=selection))}
+    )
+    return task.python_callable(*task.op_args, **task.op_kwargs)
 
 
 def test_last_load_policy_selects_only_last_load() -> None:
@@ -79,10 +92,11 @@ def test_last_policy_does_not_depend_on_attempt_date(load_date) -> None:
 
 
 @pytest.mark.parametrize("policy", ["last", "all_returned"])
-def test_task_builder_accepts_load_policies(tmp_path, spec, policy) -> None:
-    spec["multiple_load_policy"] = policy
+def test_task_builder_accepts_load_policies(tmp_path, pipeline_options, policy) -> None:
     with DAG("load_policy_test") as dag:
-        build_pipeline(spec, dags_directory=tmp_path)
+        build_pipeline(
+            **pipeline_options, multiple_load_policy=policy, dags_directory=tmp_path
+        )
 
     assert set(dag.task_ids) == {
         "route",
@@ -108,16 +122,12 @@ def test_unsupported_load_policy_is_rejected(policy) -> None:
 
 
 @pytest.mark.parametrize("policy", ["all", "newest"])
-def test_task_builder_rejects_unsupported_load_policy(tmp_path, policy) -> None:
+def test_task_builder_rejects_unsupported_load_policy(
+    pipeline_options, tmp_path, policy
+) -> None:
     with pytest.raises(ValueError, match="all_returned"):
         build_pipeline(
-            {
-                "project_root": str(tmp_path),
-                "project_venv": str(tmp_path / ".venv"),
-                "landing_dataset": "fixture",
-                "multiple_load_policy": policy,
-            },
-            dags_directory=tmp_path,
+            **pipeline_options, multiple_load_policy=policy, dags_directory=tmp_path
         )
 
 
@@ -271,35 +281,117 @@ def test_build_only_replay_skips_publication_after_success(dag, monkeypatch):
     assert {t.task_id for t in skipped.call_args.kwargs["tasks"]} == {"publish"}
 
 
-def test_task_retries_can_be_overridden_independently(spec, tmp_path):
+def test_task_retries_can_be_overridden_independently(pipeline_options, tmp_path):
     with DAG("retry_test", default_args={"retries": 1}) as dag:
-        build_pipeline(
-            spec,
-            dags_directory=tmp_path,
-            task_overrides={
-                "publish": {"retries": 0},
-                "freshness": {"retries": 3},
-            },
-        )
+        tasks = build_pipeline(**pipeline_options, dags_directory=tmp_path)
+        tasks["publish"].retries = 0
+        tasks["freshness"].retries = 3
+    assert tasks == dag.task_dict
     assert dag.get_task("publish").retries == 0
     assert dag.get_task("freshness").retries == 3
     assert dag.get_task("ingest").retries == dag.get_task("transform").retries == 1
+    serialized = DagSerialization.from_dict(DagSerialization.to_dict(dag))
+    assert serialized.get_task("publish").retries == 0
+    assert serialized.get_task("freshness").retries == 3
 
 
-def test_task_overrides_cannot_bypass_dependencies(spec, tmp_path):
-    with pytest.raises(ValueError, match="trigger rules"):
-        build_pipeline(
-            spec,
-            dags_directory=tmp_path,
-            task_overrides={
-                "publish": {"trigger_rule": "all_done"},
-            },
+def test_builder_requires_keyword_only_configuration(tmp_path):
+    with pytest.raises(TypeError, match="positional"):
+        build_pipeline(".venv")
+    with pytest.raises(TypeError, match="required keyword-only"):
+        build_pipeline(project_venv=".venv", dags_directory=tmp_path)
+
+
+def test_tasks_can_be_reused_with_an_unrelated_spec(tmp_path):
+    @dataclass
+    class CustomSpec:
+        python: str
+        source: str
+        dbt_dir: str
+
+    config = CustomSpec(
+        python=str(PROJECT_ROOT / ".venv/bin/python"),
+        source="support.other.ingest:extract",
+        dbt_dir=str(tmp_path / "other_dbt"),
+    )
+    with DAG("custom_pipeline", default_args={"retries": 1}) as dag:
+        captured = ingest.override(task_id="capture", python=config.python)(
+            ingest_callable=config.source,
+            landing_url="s3://landing",
+            pipelines_dir=str(tmp_path / "dlt"),
+            dataset_name="other",
+            dags_path=str(tmp_path),
         )
+        built = dbt.override(task_id="custom_run", env={"CUSTOM_SOURCE": "other"})(
+            "run",
+            executable=str(PROJECT_ROOT / ".venv/bin/dbt"),
+            project_dir=config.dbt_dir,
+            profiles_dir=str(tmp_path / "profiles"),
+            runs_dir=str(tmp_path / "attempts"),
+            stage="custom_run",
+            variables={"custom_input": ["one", "two"]},
+        )
+        captured >> built
+        publish.override(task_id="deliver", python=config.python, retries=0)(
+            str(tmp_path / "other.duckdb"), built, str(tmp_path)
+        )
+    assert set(dag.task_ids) == {"capture", "custom_run", "deliver"}
+    assert dag.get_task("capture").op_kwargs["ingest_callable"] == config.source
+    assert dag.get_task("capture").python == config.python
+    assert dag.get_task("custom_run").upstream_task_ids == {"capture"}
+    assert dag.get_task("custom_run").env == {"CUSTOM_SOURCE": "other"}
+    assert dag.get_task("deliver").retries == 0
+    assert not any(
+        isinstance(value, CustomSpec)
+        for task in dag.tasks
+        for value in [*task.op_args, *task.op_kwargs.values()]
+    )
+
+
+def test_standard_pipeline_serializes_task_arguments(dag):
+    encoded = json.dumps(DagSerialization.to_dict(dag))
+    assert set(DagSerialization.from_dict(json.loads(encoded)).task_ids) == set(
+        dag.task_ids
+    )
+
+
+def test_cwe_dag_loads_with_keyword_configuration():
+    from airflow.dag_processing.dagbag import DagBag
+
+    bag = DagBag(
+        dag_folder=str(PROJECT_ROOT / "airflow/dags/main/cwe/cwe_ingest.py"),
+        collect_dags=False,
+    )
+    bag.process_file(str(PROJECT_ROOT / "airflow/dags/main/cwe/cwe_ingest.py"))
+    assert bag.import_errors == {}
+    dag = bag.dags["cwe_ingest"]
+    assert set(dag.task_ids) == {
+        "route",
+        "ingest",
+        "freshness",
+        "select_input",
+        "transform",
+        "should_publish",
+        "publish",
+    }
+    assert dag.get_task("ingest").op_kwargs["dataset_name"] == "cwe"
+    assert "pipeline_spec" not in dag.get_task("ingest").op_kwargs
 
 
 def test_dbt_commands_are_separate_and_preserve_build_xcom(dag):
-    freshness = dag.get_task("freshness").python_callable(COMPLETED_LOAD)
-    build = dag.get_task("transform").python_callable({"mode": "all"})
+    freshness_task = dag.get_task("freshness")
+    transform_task = dag.get_task("transform")
+    assert (
+        freshness_task.python_callable is transform_task.python_callable is dbt.function
+    )
+    assert freshness_task.upstream_task_ids == {"ingest"}
+    assert transform_task.op_kwargs["variables"]["load_selection"].operator is (
+        dag.get_task("select_input")
+    )
+    freshness = render_dbt_command(freshness_task)
+    selection = {"mode": "all"}
+    build = render_dbt_command(transform_task, selection=selection)
+    assert transform_task.op_kwargs["variables"]["load_selection"] == selection
     assert "source freshness" in freshness and "--select" not in freshness
     assert "freshness_try_" in freshness and "transform_try_" not in freshness
     assert " build " in build and "freshness" not in build and "docs" not in build
@@ -310,9 +402,21 @@ def test_dbt_commands_are_separate_and_preserve_build_xcom(dag):
     assert dag.get_task("transform").upstream_task_ids == {"select_input"}
 
 
+def test_freshness_receives_base_vars_without_an_ingestion_selection(
+    pipeline_options, tmp_path
+):
+    variables = {"region": "EU", "load_selection": {"mode": "all"}}
+    with DAG("freshness_variables") as dag:
+        build_pipeline(**pipeline_options, dbt_vars=variables, dags_directory=tmp_path)
+    freshness = dag.get_task("freshness")
+    assert freshness.op_kwargs["variables"] == variables
+    assert "completed_load" not in freshness.op_kwargs
+    assert dag.get_task("transform").op_kwargs["variables"]["region"] == "EU"
+
+
 @pytest.mark.parametrize("stale_source", [False, True], ids=["no-checks", "stale"])
 def test_generated_commands_execute_with_nondefault_target(
-    spec, tmp_path, stale_source
+    pipeline_options, tmp_path, stale_source
 ):
     project = tmp_path / "project"
     shutil.copytree(PROJECT_ROOT / "tests/fixtures/load_selection", project)
@@ -333,17 +437,19 @@ def test_generated_commands_execute_with_nondefault_target(
                 "      - name: _dlt_loads\n        config:\n"
                 "          loaded_at_field: inserted_at\n"
                 "          freshness:\n"
-                "            error_after: {count: 1, period: minute}\n",
+                "            error_after: {count: 1, period: minute}\n"
+                "            filter: \"status = {{ var('freshness_status') }}\"\n",
             )
         )
-    spec.update(
-        dbt_project_dir=str(project),
-        dbt_target="test",
-        dbt_selector="",
-        dbt_vars={"fixture_note": "quotes ' and spaces"},
-    )
+    pipeline_options = {
+        **pipeline_options,
+        "dbt_project_dir": str(project),
+        "dbt_target": "test",
+        "dbt_selector": "",
+        "dbt_vars": {"fixture_note": "quotes ' and spaces", "freshness_status": 0},
+    }
     with DAG("dbt_command_test") as dag:
-        build_pipeline(spec, dags_directory=tmp_path)
+        build_pipeline(**pipeline_options, dags_directory=tmp_path)
     env = {
         **os.environ,
         **dag.get_task("transform").env,
@@ -359,12 +465,12 @@ def test_generated_commands_execute_with_nondefault_target(
         }
     )
     selection = dag.get_task("select_input").python_callable(None, request)
-    for task_id, argument, tries in [
-        ("freshness", {"load_ids": []}, [1]),
-        ("transform", selection, [1, 2]),
+    for task_id, tries in [
+        ("freshness", [1]),
+        ("transform", [1, 2]),
     ]:
         for attempt in tries:
-            command = dag.get_task(task_id).python_callable(argument)
+            command = render_dbt_command(dag.get_task(task_id), selection=selection)
             command = (
                 Environment()
                 .from_string(command)
@@ -437,3 +543,44 @@ def test_publish_enables_info_logs_in_its_external_interpreter(
     assert result == {"summary": 1}
     configure_logging.assert_called_once_with(level=logging.INFO)
     assert publish.call_args.kwargs["manifest_path"] == tmp_path / "manifest.json"
+
+
+def test_ingest_forwards_explicit_arguments_without_a_spec(tmp_path, monkeypatch):
+    run_ingest = Mock(return_value=COMPLETED_LOAD)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setitem(
+        sys.modules, "support.common.ingestion", SimpleNamespace(run_ingest=run_ingest)
+    )
+    arguments = {
+        "ingest_callable": "support.other.ingest:extract",
+        "landing_url": "s3://landing",
+        "pipelines_dir": str(tmp_path / "dlt"),
+        "dataset_name": "other",
+    }
+    assert ingest.function(**arguments, dags_path=str(tmp_path)) == COMPLETED_LOAD
+    run_ingest.assert_called_once_with(**arguments)
+
+
+def test_ingest_runs_in_the_project_interpreter_without_airflow(tmp_path):
+    (tmp_path / "fixture_source.py").write_text(
+        "from types import SimpleNamespace\n"
+        "def extract(**kwargs):\n"
+        "    return SimpleNamespace(\n"
+        "        loads_ids=['fixture-load'], has_failed_jobs=False\n"
+        "    )\n"
+    )
+    with DAG("external_ingest"):
+        captured = ingest.override(
+            python=str(PROJECT_ROOT / ".venv/bin/python"),
+            env_vars={"PYTHONPATH": str(tmp_path)},
+        )(
+            ingest_callable="fixture_source:extract",
+            landing_url=str(tmp_path / "landing"),
+            pipelines_dir=str(tmp_path / "dlt"),
+            dataset_name="fixture",
+            dags_path=str(PROJECT_ROOT / "airflow/dags"),
+        )
+    operator = captured.operator
+    operator._bundle_path = None
+    result = operator._execute_python_callable_in_subprocess(Path(operator.python))
+    assert result["load_ids"] == ["fixture-load"]

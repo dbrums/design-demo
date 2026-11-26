@@ -167,18 +167,16 @@ implementation or tests are required now.
 
 ## 4. Make per-task retry settings usable before append ships
 
-Implemented for `ingest`, `freshness`, `transform`, and `publish`. Overrides cannot
-replace task IDs or trigger rules; unspecified settings inherit normal DAG defaults.
+Implemented using native operator settings. The standard composition now lives in
+`support/common/pipeline.py`, separate from reusable tasks, and returns task handles.
+Unspecified settings inherit normal DAG defaults.
 
-Addresses review finding 4. Add a small task-override argument to the convenience
-builder and apply ordinary Airflow decorator/operator overrides. For example:
+Addresses review finding 4. Configure the returned operators directly, or use
+ordinary `.override()` when composing the reusable tasks yourself. Keep the handles
+returned by the keyword-argument `build_pipeline(...)` call as `tasks`, then:
 
 ```python
-build_pipeline(
-    PIPELINE_SPEC,
-    dags_directory=DAGS_DIR,
-    task_overrides={"publish": {"retries": 0}},
-)
+tasks["publish"].retries = 0
 ```
 
 Do not inspect strategy metadata to create an automatic retry policy engine. A DAG

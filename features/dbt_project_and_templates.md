@@ -16,6 +16,7 @@ For this repository, I would introduce something like:
 airflow/dags/support/
 ├── common/
 │   ├── airflow_tasks.py
+│   ├── pipeline.py
 │   ├── ingestion.py
 │   └── dbt_common/             # shared dbt package
 │       ├── dbt_project.yml

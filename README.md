@@ -38,7 +38,8 @@ airflow/dags/
 ├── main/cwe/cwe_ingest.py       # normal/replay Airflow DAG
 └── support/
     ├── common/
-    │   ├── airflow_tasks.py     # reusable task chain
+    │   ├── airflow_tasks.py     # independent ingest/dbt/publish tasks
+    │   ├── pipeline.py          # optional standard task wiring
     │   ├── ingestion.py         # supplies the dlt filesystem destination
     │   ├── oracle.py            # reporting connection settings
     │   └── reporting.py         # transactional replace/append/merge publication
@@ -61,7 +62,8 @@ A pipeline developer supplies:
    pipeline working directory;
 2. a dbt project that interprets the landing history and produces final models in the
    DuckDB `reporting` schema; and
-3. a small DAG configuration dictionary.
+3. a DAG that assembles the reusable tasks, optionally using the `build_pipeline`
+   convenience function with keyword-only configuration arguments.
 
 Common code constructs the filesystem destination. Pipeline code does not know whether
 landing is local, NFS, or S3-compatible storage.
@@ -78,25 +80,72 @@ retries, and logs. Append-only landing and pipeline-specific retry/replay proced
 are documented policies, not a common-code enforcement framework. The existing
 task chain is a convenience, not a requirement to restrict dlt/dbt features.
 
-`PIPELINE_SPEC` accepts `dbt_target` (default `dev`), ordinary project `dbt_vars`, and
-an optional `dbt_selector`; without a selector, dbt builds the project's full graph.
-The task's input selection overrides `dbt_vars.load_selection`. CWE exposes the
+`support/common/airflow_tasks.py` exports independent `ingest`, `dbt`, and `publish`
+TaskFlow tasks with explicit arguments. They do not accept a pipeline spec or impose
+task ordering, input selection, or replay policy. Configure their native operator
+settings with `.override()`; external-Python tasks require `.override(python=...)`.
+Other pipelines can define their own configuration and task graphs without using
+the standard builder.
+
+`support/common/pipeline.py` owns the optional standard normal/replay composition.
+Its `build_pipeline` function takes explicit keyword-only arguments, not a spec
+object. Shared dbt options are grouped locally and forwarded with `**dbt_options`
+where they are reused. External-Python tasks also receive ordinary arguments.
+The builder accepts `dbt_target` (default `dev`), ordinary project `dbt_vars`, and an optional
+`dbt_selector`; without a selector, dbt builds the project's full graph. The standard
+composition's transform input selection overrides `dbt_vars.load_selection`.
+Freshness receives the base `dbt_vars` unchanged; configure filters in dbt sources,
+using `var(...)` to reference those variables when needed. CWE exposes the
 target through `CWE_DBT_TARGET`. Each dbt project validates its own selection fields.
-To customize native operator settings independently, use:
+
+The builder returns native operator handles keyed by task ID. Inside the DAG,
+customize settings directly:
 
 ```python
-build_pipeline(
-    PIPELINE_SPEC,
+from support.common.pipeline import build_pipeline
+
+tasks = build_pipeline(
     dags_directory=DAGS_DIR,
-    task_overrides={"publish": {"retries": 0}, "freshness": {"retries": 2}},
+    project_venv=str(PROJECT_VENV),
+    ingest_callable="support.cwe.ingest:run_ingest",
+    landing_url=LANDING_URL,
+    landing_dataset=LANDING_DATASET,
+    landing_path=f"{LANDING_URL}/{LANDING_DATASET}",
+    pipelines_dir=str(PIPELINES_DIR),
+    database_path=str(DATABASE),
+    dbt_project_dir=str(DAGS_DIR / "support/cwe/dbt"),
+    dbt_runs_dir=str(PROJECT_ROOT / "runtime/dbt" / DAG_ID),
+    dbt_selector="cwe_reporting",
+)
+tasks["publish"].retries = 0
+tasks["freshness"].retries = 2
+```
+
+Unchanged settings retain DAG defaults. There is no custom task-override API;
+authors changing control flow own the resulting dependencies and failure/skip
+behavior. CWE keeps its existing replace retry default. Before future plain-append
+onboarding, disable publish retries unless a tested idempotency/reconciliation procedure exists.
+Disabling retries alone does not resolve an uncertain commit outcome.
+
+For a different composition, import a task directly, for example inside your DAG:
+
+```python
+from support.common.airflow_tasks import dbt
+
+dbt.override(task_id="transform", env={"DUCKDB_PATH": database_path})(
+    "run",
+    executable=dbt_executable,
+    project_dir=dbt_project_dir,
+    profiles_dir=dbt_profiles_dir,
+    runs_dir=dbt_runs_dir,
+    stage="transform",
+    target="dev",
+    variables={"custom_input": "pipeline-owned"},
 )
 ```
 
-Overrides apply to `ingest`, `freshness`, `transform`, and `publish`, preserving DAG
-defaults otherwise; task IDs/trigger rules remain fixed to protect dependencies.
-CWE keeps its existing replace retry default. Before future plain-append onboarding,
-disable publish retries unless a tested idempotency/reconciliation procedure exists.
-Disabling retries alone does not resolve an uncertain commit outcome.
+The dbt task accepts developer-authored commands, selectors, and ordinary variables.
+It retains artifacts/logs per run and attempt without interpreting source selection.
 
 The plain-file filesystem destination implements `append` and `replace`; `merge` falls
 back to append. Pipelines needing current-state merge behavior implement it in dbt
