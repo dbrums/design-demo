@@ -144,11 +144,17 @@ Resource data is gzip-compressed JSONL. The default layout is:
 {table_name}/load_date={YYYY}-{MM}-{DD}/load_id={load_id}/{file_id}.{ext}
 ```
 
-The current common helper sets `load_date` from the UTC ingestion-attempt start.
-Both it and `load_id` are Hive partition columns, allowing DuckDB to skip unrelated
+The `load_date` directory uses the dlt load package's persisted creation date in
+UTC, not the ingestion attempt or completion date. Retries/resumed packages therefore
+keep the same date directory. Both it and `load_id` are Hive partition columns,
+allowing DuckDB to skip unrelated
 landing partitions when a model supplies partition predicates. dlt's internal
 `_dlt_loads` completion markers retain their fixed flat layout. dbt uses `inserted_at`
 to order completed loads and check freshness, not to infer their data partition dates.
+
+Existing landing files are not moved. Older loads written with the attempt-date
+override may span date directories; use `load_ids` to process those loads in full.
+The ingest result's legacy `load_date` remains attempt metadata, not a partition locator.
 
 Set the landing root without changing pipeline code:
 
@@ -191,6 +197,17 @@ checked-in migration once:
 make oracle-migrate
 ```
 
+To add the preserved nested CWE fields to an existing schema, apply migration
+`oracle/migrations/002_preserve_cwe_nested_fields.sql` once:
+
+```bash
+docker compose exec -T oracle sqlplus -s "/ as sysdba" \
+  < oracle/migrations/002_preserve_cwe_nested_fields.sql
+```
+
+This adds columns without deleting existing rows. Rebuild and republish CWE
+afterward to populate them; fresh volumes already include the columns.
+
 ## dbt data flow
 
 The dbt sources use `external_location` expressions that compile to Hive-aware DuckDB
@@ -204,7 +221,7 @@ history, use dbt's separate `load_selection: {mode: all}`.
 Staging models and source completeness tests compile the selected load IDs into
 literal Hive partition predicates, without assuming all files share the attempt or
 completion date. A direct dbt
-invocation without `load_selection` uses the `selected_load` macro to find the newest
+invocation without `load_selection` uses the `selected_loads` model to find the newest
 `_dlt_loads` marker with `status = 0`.
 
 Each staging model materializes its selected file rows in DuckDB. Downstream reporting
@@ -383,6 +400,16 @@ uv run python -m reporting_ddl \
 ```
 
 DDL must be reviewed and deployed separately through the normal change process.
+
+Nested CWE fields are retained as JSON in staging and reporting and published as
+Oracle 19c-compatible `CLOB CHECK (column IS JSON)` columns. The publisher transfers
+the JSON text unchanged; the constraint validates objects and arrays.
+
+DuckDB VARCHAR is unbounded and does not retain declared `VARCHAR(n)` lengths.
+The generator explicitly maps it to CLOB to avoid inventing a size limit.
+Choose bounded `VARCHAR2(n BYTE)` or `VARCHAR2(n CHAR)` types in the reviewed
+deployment DDL where the business schema defines a maximum length, particularly
+for indexed/merge keys. Do not size columns solely from today's data.
 
 ## Accepted POC tradeoffs
 

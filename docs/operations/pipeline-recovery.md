@@ -96,9 +96,11 @@ or independently configured backfills. Operators must coordinate those activitie
   supply their own dbt vars/selectors without a generic selection-resolution task.
 - The ingest result retains its attempt-start `load_date` for compatibility, but
   Airflow's load selection and direct dbt `latest` now use load IDs without that
-  date. This includes files across date partitions for resumed loads. When supplying
-  manual `exact` selections, inspect actual landing paths rather than guessing
-  a partition from completion time; use `load_ids` to select across all dates.
+  date. New landing directories use each package's persisted UTC creation date,
+  unchanged across retries/resumption. Existing files are preserved, so legacy
+  loads written with the attempt-date override can still span date partitions.
+  When supplying manual `exact` selections, inspect actual landing paths rather
+  than guessing a partition from completion time; use `load_ids` across all dates.
 - Rebuild the required dbt selector and rerun required tests after a partial table
   build. Stateful models require their own proven retry procedure. Never mark a failed
   transform successful solely to release publication.
@@ -137,6 +139,11 @@ the configured DuckDB or automatically add `--full-refresh`.
 - `multiple_load_policy=all_returned` means loads returned by one ingestion.
 - `load_selection: {mode: all}` means all retained, completed landing history.
   Hold that history unchanged during rebuild/retries or use fixed load IDs.
+- Date modes match actual landing directories, resolve completed IDs, and process
+  whole loads. Selections do not exclude previously transformed loads. Each pipeline
+  owns its processing window and recovery procedure; replay explicit load IDs or a
+  wider date range when missed loads fall outside the normal window. Repeated input
+  must be safe for the consuming models.
 - Selecting all history does not automatically reconstruct incremental/SCD2 state.
   Follow the project's initial-state, ordering, and rebuild/restore procedure. Do
   not blindly add `--full-refresh` or publish old results over newer Oracle data.

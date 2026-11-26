@@ -194,6 +194,58 @@ def test_ddl_generator_emits_create_statements(tmp_path: Path) -> None:
     assert ddl == ("CREATE TABLE summary (\n    id NUMBER(38),\n    label CLOB\n);\n")
 
 
+def test_ddl_generator_uses_19c_json_storage(tmp_path: Path) -> None:
+    database = tmp_path / "json.duckdb"
+    with duckdb.connect(str(database)) as connection:
+        connection.execute("CREATE SCHEMA reporting")
+        connection.execute("CREATE TABLE reporting.details (payload JSON)")
+    assert "payload CLOB CHECK (payload IS JSON)" in generate_oracle_ddl(database)
+
+
+def test_publisher_preserves_json_text_without_double_encoding(tmp_path, monkeypatch):
+    database = tmp_path / "json.duckdb"
+    documents = [
+        {"nested": [{"text": "é", "flag": True}], "missing": None},
+        [],
+        {},
+    ]
+    with duckdb.connect(str(database)) as connection:
+        connection.execute("CREATE SCHEMA reporting")
+        connection.execute(
+            'CREATE TABLE reporting.summary (id INTEGER, "references" JSON)'
+        )
+        connection.executemany(
+            "INSERT INTO reporting.summary VALUES (?, ?)",
+            [(i, json.dumps(value)) for i, value in enumerate(documents)],
+        )
+        connection.execute("INSERT INTO reporting.summary VALUES (99, NULL)")
+    manifest, results = _dbt_artifacts(tmp_path)
+    cursor = FakeOracleCursor({"SUMMARY": {"id", "references"}})
+    target = FakeOracleConnection(cursor)
+    _patch_oracle(monkeypatch, target)
+    reporting.publish_reporting(
+        database, manifest_path=manifest, run_results_path=results
+    )
+    assert cursor.rows["summary"] == [
+        *((i, json.dumps(value)) for i, value in enumerate(documents)),
+        (99, None),
+    ]
+    assert cursor.bind_sizes == (oracledb.DB_TYPE_NUMBER, oracledb.DB_TYPE_CLOB)
+
+
+def test_duckdb_varchar_lengths_are_not_available_for_oracle_ddl(tmp_path):
+    database = tmp_path / "varchar.duckdb"
+    with duckdb.connect(str(database)) as connection:
+        connection.execute("CREATE SCHEMA reporting")
+        connection.execute("CREATE TABLE reporting.strings (label VARCHAR(10))")
+        # DuckDB neither retains nor enforces the declared length.
+        connection.execute("INSERT INTO reporting.strings VALUES (?)", ["x" * 5000])
+        assert (
+            inspect_reporting_tables(connection)[0].columns[0].duckdb_type == "VARCHAR"
+        )
+    assert "label CLOB" in generate_oracle_ddl(database)
+
+
 def test_publish_reporting_commits_once(tmp_path: Path, monkeypatch) -> None:
     database_path = tmp_path / "pipeline.duckdb"
     _reporting_database(database_path)

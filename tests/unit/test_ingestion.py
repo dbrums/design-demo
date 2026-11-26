@@ -2,6 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import dlt
+import pendulum
 import pytest
 from support.common import ingestion
 
@@ -12,6 +13,8 @@ def test_ingest_supplies_filesystem_destination_to_pipeline_entrypoint(
     destination = object()
     received: dict[str, object] = {}
     destination_config: dict[str, object] = {}
+    attempt_time = pendulum.datetime(2026, 11, 24, tz="UTC")
+    monkeypatch.setattr(ingestion.pendulum, "now", lambda *_: attempt_time)
 
     def filesystem(**kwargs: object) -> object:
         destination_config.update(kwargs)
@@ -37,7 +40,7 @@ def test_ingest_supplies_filesystem_destination_to_pipeline_entrypoint(
 
     assert result == {
         "load_ids": ["123.456", "125.789"],
-        "load_date": destination_config["current_datetime"].date().isoformat(),
+        "load_date": attempt_time.date().isoformat(),
     }
     assert received == {
         "destination": destination,
@@ -47,7 +50,6 @@ def test_ingest_supplies_filesystem_destination_to_pipeline_entrypoint(
     assert destination_config == {
         "bucket_url": str(tmp_path / "landing"),
         "layout": ingestion.LANDING_LAYOUT,
-        "current_datetime": destination_config["current_datetime"],
     }
 
 
@@ -111,3 +113,47 @@ def test_unchanged_incremental_dlt_source_returns_no_package(
     }
     assert ingestion.run_ingest(**kwargs)["load_ids"]
     assert ingestion.run_ingest(**kwargs)["load_ids"] == []
+
+
+def test_pending_package_keeps_creation_date_when_resumed_later(tmp_path, monkeypatch):
+    @dlt.resource(write_disposition="append")
+    def events():
+        yield {"id": 1}
+
+    landing = tmp_path / "landing"
+    pipelines = tmp_path / "pipelines"
+    pipeline = dlt.pipeline(
+        pipeline_name="stable_package_date",
+        pipelines_dir=str(pipelines),
+        dataset_name="fixture",
+        destination=dlt.destinations.filesystem(
+            bucket_url=str(landing), layout=ingestion.LANDING_LAYOUT
+        ),
+    )
+    # Establish destination state before preparing a package that will be resumed.
+    pipeline.run(events())
+    pipeline.extract(events())
+    pipeline.normalize()
+    [load_id] = pipeline.list_normalized_load_packages()
+    package_time = pipeline.get_load_package_state(load_id)["created_at"]
+    attempt_time = package_time.add(days=2)
+    monkeypatch.setattr(ingestion.pendulum, "now", lambda *_, **__: attempt_time)
+
+    def entrypoint(**kwargs):
+        resumed = dlt.pipeline(pipeline_name="stable_package_date", **kwargs)
+        return resumed.run(events())
+
+    monkeypatch.setattr(ingestion, "_load_callable", lambda _: entrypoint)
+    result = ingestion.run_ingest(
+        ingest_callable="fixture:run_ingest",
+        landing_url=str(landing),
+        pipelines_dir=pipelines,
+        dataset_name="fixture",
+    )
+    assert result["load_ids"] == [load_id]
+    files = list((landing / "fixture/events").rglob(f"load_id={load_id}/*.jsonl*"))
+    assert files
+    assert {file.parent.parent.name for file in files} == {
+        f"load_date={package_time.in_timezone('UTC').date().isoformat()}"
+    }
+    assert {file.parent.name for file in files} == {f"load_id={load_id}"}

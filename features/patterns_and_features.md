@@ -246,7 +246,7 @@ For immutable events:
 
 1. Land each delta as a new partition.
 2. Use a dbt incremental model.
-3. Read only previously unprocessed load partitions.
+3. Select the intended load IDs or date range, with a lookback window where needed.
 4. Append records, optionally deduplicating by event ID.
 
 Retries must be idempotent. The model should use a stable source event ID or business key—not rely solely on dlt’s load ID.

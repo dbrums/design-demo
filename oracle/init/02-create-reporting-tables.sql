@@ -9,7 +9,13 @@ CREATE TABLE category (
     status CLOB,
     summary CLOB,
     load_date DATE,
-    load_id CLOB
+    load_id CLOB,
+    relationships CLOB CHECK (relationships IS JSON),
+    mapping_notes CLOB CHECK (mapping_notes IS JSON),
+    content_history CLOB CHECK (content_history IS JSON),
+    references CLOB CHECK (references IS JSON),
+    notes CLOB CHECK (notes IS JSON),
+    taxonomy_mappings CLOB CHECK (taxonomy_mappings IS JSON)
 );
 
 CREATE TABLE classification_view (
@@ -17,7 +23,13 @@ CREATE TABLE classification_view (
     name CLOB,
     type CLOB,
     status CLOB,
-    objective CLOB
+    objective CLOB,
+    audience CLOB CHECK (audience IS JSON),
+    members CLOB CHECK (members IS JSON),
+    mapping_notes CLOB CHECK (mapping_notes IS JSON),
+    notes CLOB CHECK (notes IS JSON),
+    content_history CLOB CHECK (content_history IS JSON),
+    references CLOB CHECK (references IS JSON)
 );
 
 CREATE TABLE version_summary (
@@ -35,7 +47,28 @@ CREATE TABLE weakness (
     structure CLOB,
     status CLOB,
     description CLOB,
-    likelihood_of_exploit CLOB
+    likelihood_of_exploit CLOB,
+    diagram CLOB,
+    extended_description CLOB,
+    related_weaknesses CLOB CHECK (related_weaknesses IS JSON),
+    weakness_ordinalities CLOB CHECK (weakness_ordinalities IS JSON),
+    applicable_platforms CLOB CHECK (applicable_platforms IS JSON),
+    background_details CLOB CHECK (background_details IS JSON),
+    modes_of_introduction CLOB CHECK (modes_of_introduction IS JSON),
+    common_consequences CLOB CHECK (common_consequences IS JSON),
+    detection_methods CLOB CHECK (detection_methods IS JSON),
+    potential_mitigations CLOB CHECK (potential_mitigations IS JSON),
+    demonstrative_examples CLOB CHECK (demonstrative_examples IS JSON),
+    observed_examples CLOB CHECK (observed_examples IS JSON),
+    references CLOB CHECK (references IS JSON),
+    mapping_notes CLOB CHECK (mapping_notes IS JSON),
+    content_history CLOB CHECK (content_history IS JSON),
+    alternate_terms CLOB CHECK (alternate_terms IS JSON),
+    related_attack_patterns CLOB CHECK (related_attack_patterns IS JSON),
+    notes CLOB CHECK (notes IS JSON),
+    taxonomy_mappings CLOB CHECK (taxonomy_mappings IS JSON),
+    functional_areas CLOB CHECK (functional_areas IS JSON),
+    affected_resources CLOB CHECK (affected_resources IS JSON)
 );
 
 CREATE TABLE weakness_by_abstraction (

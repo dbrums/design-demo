@@ -4,5 +4,11 @@ select
     status,
     summary, -- noqa: RF04
     load_date,
-    load_id
+    load_id,
+    relationships,
+    mapping_notes,
+    content_history,
+    "references",
+    notes,
+    taxonomy_mappings
 from {{ ref('stg_category') }}

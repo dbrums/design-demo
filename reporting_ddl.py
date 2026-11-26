@@ -72,6 +72,11 @@ def generate_oracle_ddl(database_path: str | Path, *, schema: str = "reporting")
 def _create_table_ddl(table: ReportingTable) -> str:
     definitions = ",\n".join(
         f"    {column.name} {_oracle_type(column.duckdb_type)}"
+        + (
+            f" CHECK ({column.name} IS JSON)"
+            if column.duckdb_type.upper() == "JSON"
+            else ""
+        )
         for column in table.columns
     )
     return f"CREATE TABLE {table.name} (\n{definitions}\n);"
@@ -79,6 +84,12 @@ def _create_table_ddl(table: ReportingTable) -> str:
 
 def _oracle_type(duckdb_type: str) -> str:
     normalized = duckdb_type.upper()
+    if normalized == "JSON":
+        return "CLOB"
+    if normalized == "VARCHAR":
+        # DuckDB VARCHAR is unbounded, including declarations written VARCHAR(n).
+        # Do not invent a VARCHAR2 length that could reject valid source text.
+        return "CLOB"
     if normalized.startswith(("BIGINT", "INTEGER", "SMALLINT", "TINYINT", "HUGEINT")):
         return "NUMBER(38)"
     if normalized.startswith(("DECIMAL", "NUMERIC")):

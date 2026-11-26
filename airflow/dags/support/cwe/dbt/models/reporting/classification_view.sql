@@ -3,5 +3,11 @@ select
     name, -- noqa: RF04
     type, -- noqa: RF04
     status,
-    objective
+    objective,
+    audience,
+    members,
+    mapping_notes,
+    notes,
+    content_history,
+    "references"
 from {{ ref('stg_view') }}

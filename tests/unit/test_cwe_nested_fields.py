@@ -1,0 +1,129 @@
+"""Exercise the real CWE dbt project against a small nested landing snapshot."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import duckdb
+import pytest
+import yaml
+
+PROJECT = Path(__file__).resolve().parents[2] / "airflow/dags/support/cwe/dbt"
+
+
+@pytest.mark.parametrize("mode", ["all", "exact", "date_range", "after"])
+def test_cwe_dbt_preserves_nested_fields(tmp_path, mode):
+    project = tmp_path / "project"
+    shutil.copytree(
+        PROJECT,
+        project,
+        ignore=shutil.ignore_patterns("target", "logs", "dbt_packages", ".user.yml"),
+    )
+    models = yaml.safe_load((project / "models/models.yml").read_text())["models"]
+    landing = tmp_path / "landing"
+    document = [
+        {"text": "Unicode é", "children": [{"flag": True, "value": None}]},
+        {"different_keys": {}, "empty": []},
+    ]
+    expected = {}
+    for name, source_name in [
+        ("category", "category"),
+        ("classification_view", "view"),
+        ("weakness", "weakness"),
+        ("version_summary", "version"),
+    ]:
+        model = next(model for model in models if model["name"] == name)
+        row = {}
+        for column in model["columns"]:
+            field, data_type = column["name"], column["data_type"]
+            row[field] = (
+                document
+                if data_type == "json"
+                else 2
+                if data_type == "bigint"
+                else "2026-11-16"
+                if data_type == "date"
+                else "test"
+            )
+        row.update(load_id="test-load", load_date="2026-11-16")
+        if source_name == "version":
+            rows = [row]
+        else:
+            row["id"] = "1"
+            # Null nested fields must remain null, not empty objects or strings.
+            second = {**row, "id": "2"}
+            for column in model["columns"]:
+                if column["data_type"] == "json":
+                    second[column["name"]] = None
+            rows = [row, second]
+        directory = landing / source_name / "load_date=2026-11-16/load_id=test-load"
+        directory.mkdir(parents=True)
+        (directory / "rows.jsonl").write_text(
+            "\n".join(json.dumps(record) for record in rows) + "\n"
+        )
+        expected[name] = model
+    (landing / "_dlt_loads").mkdir()
+    (landing / "_dlt_loads/completed.jsonl").write_text(
+        json.dumps(
+            {"load_id": "test-load", "status": 0, "inserted_at": "2026-11-16T00:00:00"}
+        )
+        + "\n"
+    )
+    database = tmp_path / "cwe.duckdb"
+    selection = {"mode": mode}
+    if mode == "exact":
+        selection.update(load_date="2026-11-16", load_id="test-load")
+    elif mode == "date_range":
+        selection.update(start_date="2026-11-16", end_date="2026-11-16")
+    elif mode == "after":
+        selection.update(load_date="2026-11-15", load_id="0")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "dbt.cli.main",
+            "build",
+            "--project-dir",
+            str(project),
+            "--profiles-dir",
+            str(project),
+            "--vars",
+            json.dumps({"load_selection": selection}),
+            "--selector",
+            "cwe_reporting",
+        ],
+        env={
+            **os.environ,
+            "DUCKDB_PATH": str(database),
+            "DLT_LANDING_PATH": str(landing),
+            "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
+        },
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    with duckdb.connect(str(database), read_only=True) as connection:
+        assert connection.execute(
+            "SELECT load_id FROM pipeline_state.selected_loads"
+        ).fetchall() == [("test-load",)]
+        for name, model in expected.items():
+            if name == "version_summary":
+                continue
+            staging = "stg_view" if name == "classification_view" else f"stg_{name}"
+            for relation in [f"staging.{staging}", f"reporting.{name}"]:
+                for column in model["columns"]:
+                    if column["data_type"] != "json":
+                        continue
+                    field = column["name"]
+                    rows = connection.execute(
+                        f'SELECT "{field}", typeof("{field}") '
+                        f"FROM {relation} ORDER BY id"
+                    ).fetchall()
+                    assert json.loads(rows[0][0]) == document
+                    assert rows[0][1] == "JSON"
+                    assert rows[1] == (None, "JSON")

@@ -238,8 +238,9 @@ def _publish_table(
     column_list = ", ".join(columns)
     if model.strategy == "replace":
         cursor.execute(f"DELETE FROM {model.name}")
+    source_columns = ", ".join(f'"{column}"' for column in columns)
     source_rows = source.execute(
-        f"SELECT {column_list} FROM {model.schema}.{model.name}"
+        f"SELECT {source_columns} FROM {model.schema}.{model.name}"
     )
     bind_names = ", ".join(f":{index}" for index in range(1, len(columns) + 1))
     sql = (

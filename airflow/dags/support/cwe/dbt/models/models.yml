@@ -48,6 +48,27 @@ models:
       - {name: status, data_type: varchar}
       - {name: description, data_type: varchar}
       - {name: likelihood_of_exploit, data_type: varchar}
+      - {name: diagram, data_type: varchar}
+      - {name: extended_description, data_type: varchar}
+      - {name: related_weaknesses, data_type: json}
+      - {name: weakness_ordinalities, data_type: json}
+      - {name: applicable_platforms, data_type: json}
+      - {name: background_details, data_type: json}
+      - {name: modes_of_introduction, data_type: json}
+      - {name: common_consequences, data_type: json}
+      - {name: detection_methods, data_type: json}
+      - {name: potential_mitigations, data_type: json}
+      - {name: demonstrative_examples, data_type: json}
+      - {name: observed_examples, data_type: json}
+      - {name: references, data_type: json, quote: true}
+      - {name: mapping_notes, data_type: json}
+      - {name: content_history, data_type: json}
+      - {name: alternate_terms, data_type: json}
+      - {name: related_attack_patterns, data_type: json}
+      - {name: notes, data_type: json}
+      - {name: taxonomy_mappings, data_type: json}
+      - {name: functional_areas, data_type: json}
+      - {name: affected_resources, data_type: json}
 
   - name: weakness_by_abstraction
     description: "Pandas model summarizing distinct weaknesses by abstraction."
@@ -71,6 +92,12 @@ models:
       - {name: summary, data_type: varchar}
       - {name: load_date, data_type: date}
       - {name: load_id, data_type: varchar}
+      - {name: relationships, data_type: json}
+      - {name: mapping_notes, data_type: json}
+      - {name: content_history, data_type: json}
+      - {name: references, data_type: json, quote: true}
+      - {name: notes, data_type: json}
+      - {name: taxonomy_mappings, data_type: json}
 
   - name: classification_view
     description: "Final CWE classification-view reporting relation."
@@ -81,6 +108,12 @@ models:
       - {name: type, data_type: varchar}
       - {name: status, data_type: varchar}
       - {name: objective, data_type: varchar}
+      - {name: audience, data_type: json}
+      - {name: members, data_type: json}
+      - {name: mapping_notes, data_type: json}
+      - {name: notes, data_type: json}
+      - {name: content_history, data_type: json}
+      - {name: references, data_type: json, quote: true}
 
   - name: version_summary
     description: "Final CWE version metadata reporting relation."

@@ -30,6 +30,69 @@ pytestmark = [
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.parametrize("strategy", ["replace", "append", "merge"])
+def test_clob_json_roundtrip(workspace, strategy):
+    w = workspace
+    name = w.target(
+        "json", "id NUMBER PRIMARY KEY, references CLOB CHECK (references IS JSON)"
+    )
+    document = {
+        "items": [{"text": "é" * 10000, "enabled": True}],
+        "empty": [],
+        "null": None,
+    }
+    encoded = json.dumps(document, ensure_ascii=False).replace("'", "''")
+    w.model(
+        name,
+        f"""SELECT 1 AS id, '{encoded}'::JSON AS "references"
+        UNION ALL SELECT 2, '[]'::JSON
+        UNION ALL SELECT 3, '{{}}'::JSON
+        UNION ALL SELECT 4, NULL::JSON""",
+        strategy,
+        key=["id"] if strategy == "merge" else None,
+    )
+    assert w.publish() == {name: 4}
+    assert [
+        (
+            key,
+            json.loads(value.read()) if isinstance(value, oracledb.LOB) else value,
+        )
+        for key, value in w.rows(name, "id, references")
+    ] == [
+        (1, document),
+        (2, []),
+        (3, {}),
+        (4, None),
+    ]
+    if strategy != "append":
+        assert w.publish() == {name: 4}
+
+
+@pytest.mark.parametrize("strategy", ["replace", "append", "merge"])
+def test_json_constraint_rejects_invalid_text_and_rolls_back(workspace, strategy):
+    w = workspace
+    name = w.target(
+        "invalid_json", "id NUMBER PRIMARY KEY, payload CLOB CHECK (payload IS JSON)"
+    )
+    w.cursor.execute(f"""INSERT INTO {name} VALUES (99, '{{"old":true}}')""")
+    w.connection.commit()
+    w.model(
+        name,
+        "SELECT 1 AS id, '{}' AS payload UNION ALL SELECT 2, 'not json'",
+        strategy,
+        key=["id"] if strategy == "merge" else None,
+    )
+    with pytest.raises(oracledb.IntegrityError, match="ORA-02290"):
+        w.publish()
+    rows = w.rows(name, "id, payload")
+    assert len(rows) == 1
+    assert rows[0][0] == 99
+    value = rows[0][1]
+    assert (json.loads(value.read()) if isinstance(value, oracledb.LOB) else value) == {
+        "old": True
+    }
+
+
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
     settings = OracleSettings.from_env()

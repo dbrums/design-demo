@@ -26,16 +26,98 @@ sources:
             )
       - name: version
       - name: category
+        config:
+          # Read nested values directly as JSON, avoiding inferred STRUCT fields
+          # that can add null keys or discard uncommon nested attributes.
+          external_location: >-
+            read_json_auto(
+              '{{ env_var("DLT_LANDING_PATH") }}/category/load_date=*/load_id=*/*.jsonl*',
+              hive_partitioning=true,
+              union_by_name=true,
+              columns=struct_pack(
+                  "id" := 'VARCHAR',
+                  "name" := 'VARCHAR',
+                  "status" := 'VARCHAR',
+                  "summary" := 'VARCHAR',
+                  "relationships" := 'JSON',
+                  "mapping_notes" := 'JSON',
+                  "content_history" := 'JSON',
+                  "references" := 'JSON',
+                  "notes" := 'JSON',
+                  "taxonomy_mappings" := 'JSON'
+              )
+            )
         data_tests:
           - test_actual_versus_expected_counts:
               arguments:
                 col_expected: total_categories
       - name: view
+        config:
+          # Read nested values directly as JSON, avoiding inferred STRUCT fields
+          # that can add null keys or discard uncommon nested attributes.
+          external_location: >-
+            read_json_auto(
+              '{{ env_var("DLT_LANDING_PATH") }}/view/load_date=*/load_id=*/*.jsonl*',
+              hive_partitioning=true,
+              union_by_name=true,
+              columns=struct_pack(
+                  "id" := 'VARCHAR',
+                  "name" := 'VARCHAR',
+                  "type" := 'VARCHAR',
+                  "status" := 'VARCHAR',
+                  "objective" := 'VARCHAR',
+                  "audience" := 'JSON',
+                  "members" := 'JSON',
+                  "mapping_notes" := 'JSON',
+                  "notes" := 'JSON',
+                  "content_history" := 'JSON',
+                  "references" := 'JSON'
+              )
+            )
         data_tests:
           - test_actual_versus_expected_counts:
               arguments:
                 col_expected: total_views
       - name: weakness
+        config:
+          # Read nested values directly as JSON, avoiding inferred STRUCT fields
+          # that can add null keys or discard uncommon nested attributes.
+          external_location: >-
+            read_json_auto(
+              '{{ env_var("DLT_LANDING_PATH") }}/weakness/load_date=*/load_id=*/*.jsonl*',
+              hive_partitioning=true,
+              union_by_name=true,
+              columns=struct_pack(
+                  "id" := 'VARCHAR',
+                  "name" := 'VARCHAR',
+                  "abstraction" := 'VARCHAR',
+                  "structure" := 'VARCHAR',
+                  "status" := 'VARCHAR',
+                  "description" := 'VARCHAR',
+                  "likelihood_of_exploit" := 'VARCHAR',
+                  "diagram" := 'VARCHAR',
+                  "extended_description" := 'VARCHAR',
+                  "related_weaknesses" := 'JSON',
+                  "weakness_ordinalities" := 'JSON',
+                  "applicable_platforms" := 'JSON',
+                  "background_details" := 'JSON',
+                  "modes_of_introduction" := 'JSON',
+                  "common_consequences" := 'JSON',
+                  "detection_methods" := 'JSON',
+                  "potential_mitigations" := 'JSON',
+                  "demonstrative_examples" := 'JSON',
+                  "observed_examples" := 'JSON',
+                  "references" := 'JSON',
+                  "mapping_notes" := 'JSON',
+                  "content_history" := 'JSON',
+                  "alternate_terms" := 'JSON',
+                  "related_attack_patterns" := 'JSON',
+                  "notes" := 'JSON',
+                  "taxonomy_mappings" := 'JSON',
+                  "functional_areas" := 'JSON',
+                  "affected_resources" := 'JSON'
+              )
+            )
         data_tests:
           - test_actual_versus_expected_counts:
               arguments:

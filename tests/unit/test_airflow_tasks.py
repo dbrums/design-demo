@@ -321,6 +321,10 @@ def test_generated_commands_execute_with_nondefault_target(
         PROJECT_ROOT / "airflow/dags/support/cwe/dbt/macros/selected_load.sql",
         project / "macros/selected_load.sql",
     )
+    shutil.copyfile(
+        PROJECT_ROOT / "airflow/dags/support/cwe/dbt/models/state/selected_loads.sql",
+        project / "models/selected_loads.sql",
+    )
     if stale_source:
         sources = project / "models/sources.yml"
         sources.write_text(
@@ -345,6 +349,7 @@ def test_generated_commands_execute_with_nondefault_target(
         **dag.get_task("transform").env,
         "TEST_DATABASE_PATH": str(tmp_path / "dbt.duckdb"),
         "TEST_LANDING_PATH": str(project / "landing"),
+        "DLT_LANDING_PATH": str(project / "landing"),
         "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
     }
     request = run_request(
@@ -392,7 +397,9 @@ def test_generated_commands_execute_with_nondefault_target(
             assert (artifacts.parent / "logs/dbt.log").is_file()
             if task_id == "transform":
                 results = json.loads((artifacts / "run_results.json").read_text())
-                assert all(r["status"] == "success" for r in results["results"])
+                assert all(
+                    r["status"] in {"success", "pass"} for r in results["results"]
+                )
                 assert results["args"]["target"] == "test"
                 assert results["args"]["vars"]["load_selection"] == selection
                 assert results["args"]["vars"]["fixture_note"] == "quotes ' and spaces"

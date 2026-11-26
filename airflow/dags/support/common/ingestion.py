@@ -25,11 +25,12 @@ def run_ingest(
     pipelines.mkdir(parents=True, exist_ok=True)
 
     ingest = _load_callable(ingest_callable)
-    load_datetime = pendulum.now("UTC")
+    attempt_datetime = pendulum.now("UTC")
     destination = dlt.destinations.filesystem(
         bucket_url=landing_url,
         layout=LANDING_LAYOUT,
-        current_datetime=load_datetime,
+        # Leave current_datetime unset: dlt uses the persisted package creation
+        # timestamp, so resumed files retain their original UTC date directory.
     )
     result = ingest(
         destination=destination,
@@ -47,7 +48,8 @@ def run_ingest(
         )
     return {
         "load_ids": load_ids,
-        "load_date": load_datetime.date().isoformat(),
+        # Legacy attempt metadata, not the package's landing partition date.
+        "load_date": attempt_datetime.date().isoformat(),
     }
 
 
