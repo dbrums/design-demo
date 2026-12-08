@@ -1,5 +1,9 @@
 # CWE dlt, DuckDB, dbt, and Oracle POC
 
+For the rationale, benefits, limitations, and rollout strategy, see the
+[management brief](docs/architecture/pipeline-design-management-brief.md) or the
+[original detailed summary](docs/architecture/pipeline-design-management-summary.md).
+
 This repository demonstrates a portable on-premises ELT flow:
 
 ```text
@@ -93,7 +97,8 @@ object. Shared dbt options are grouped locally and forwarded with `**dbt_options
 where they are reused. External-Python tasks also receive ordinary arguments.
 The builder accepts `dbt_target` (default `dev`), ordinary project `dbt_vars`, and an optional
 `dbt_selector`; without a selector, dbt builds the project's full graph. The standard
-composition's transform input selection overrides `dbt_vars.load_selection`.
+composition's transform input selection updates only the `ingest_source` entry in
+`dbt_vars.load_selection`, preserving other sources' configured windows.
 Freshness receives the base `dbt_vars` unchanged; configure filters in dbt sources,
 using `var(...)` to reference those variables when needed. CWE exposes the
 target through `CWE_DBT_TARGET`. Each dbt project validates its own selection fields.
@@ -108,6 +113,7 @@ tasks = build_pipeline(
     dags_directory=DAGS_DIR,
     project_venv=str(PROJECT_VENV),
     ingest_callable="support.cwe.ingest:run_ingest",
+    ingest_source="cwe",
     landing_url=LANDING_URL,
     landing_dataset=LANDING_DATASET,
     landing_path=f"{LANDING_URL}/{LANDING_DATASET}",
@@ -262,16 +268,21 @@ afterward to populate them; fresh volumes already include the columns.
 The dbt sources use `external_location` expressions that compile to Hive-aware DuckDB
 `read_json_auto` calls over the landing folders. In Airflow, each pipeline's
 `multiple_load_policy=last|all_returned` converts the ingest task's completed load IDs
-into a `load_selection` with `mode: load_ids`: `last` selects only the last returned
+into `load_selection: {cwe: {mode: load_ids, load_ids: [...]}}`: `last` selects only the last returned
 ID, while `all_returned` selects every ID returned by that ingestion. These are the
 only supported ingestion policies; `all` is rejected. For all retained landing
-history, use dbt's separate `load_selection: {mode: all}`.
+history, use dbt's separate `load_selection: {cwe: {mode: all}}`.
 
 Staging models and source completeness tests compile the selected load IDs into
 literal Hive partition predicates, without assuming all files share the attempt or
 completion date. A direct dbt
-invocation without `load_selection` uses the `selected_loads` model to find the newest
-`_dlt_loads` marker with `status = 0`.
+invocation uses the project's default `load_selection: {cwe: {mode: latest}}` to find
+the newest `_dlt_loads` marker with `status = 0`. Selections are keyed by dbt source
+name, and missing source entries fail instead of implicitly selecting `latest`.
+For a rolling window, use `{cwe: {mode: lookback, days: 7}}`: the previous seven UTC
+dates plus today, inclusive, based on the dbt invocation's start time. This filters
+package creation dates, not event/completion dates. See the
+[dbt project guide](airflow/dags/support/cwe/dbt/README.md) for multi-source wiring.
 
 Each staging model materializes its selected file rows in DuckDB. Downstream reporting
 models query DuckDB tables only. If the DuckDB file is missing, `dbt build` recreates
@@ -296,7 +307,7 @@ configured Airflow environment:
 
 ```bash
 airflow dags trigger cwe_ingest --conf \
-  '{"run_mode":"replay","load_selection":{"mode":"load_ids","load_ids":["123.456"]}}'
+  '{"run_mode":"replay","load_selection":{"cwe":{"mode":"load_ids","load_ids":["123.456"]}}}'
 ```
 
 This skips ingestion/freshness, builds/tests the same project selector, and does not
@@ -307,7 +318,7 @@ request replay. It does not automatically reset state or add `--full-refresh`.
 For a history-aware project's DAG, whole-history replay uses:
 
 ```json
-{"run_mode":"replay","load_selection":{"mode":"all"},"publish":false}
+{"run_mode":"replay","load_selection":{"cwe":{"mode":"all"}},"publish":false}
 ```
 
 CWE reporting represents one snapshot, so use a known snapshot's load IDs instead
@@ -338,7 +349,7 @@ Those commands select the latest completed load. To build a particular load inst
 
 ```bash
 make dbt-build \
-  DBT_VARS='{"load_selection":{"mode":"exact","load_date":"2026-11-12","load_id":"1794526303.842299"}}'
+  DBT_VARS='{"load_selection":{"cwe":{"mode":"exact","load_date":"2026-11-12","load_id":"1794526303.842299"}}}'
 ```
 
 The dbt load-selection macro also supports date ranges, explicit sets of load IDs,
@@ -347,11 +358,11 @@ all retained history, and loads after a high-water mark. For example:
 ```bash
 # Materialize version rows from an inclusive date range
 make dbt-run DBT_SELECT=stg_version \
-  DBT_VARS='{"load_selection":{"mode":"date_range","start_date":"2026-11-01","end_date":"2026-11-30"}}'
+  DBT_VARS='{"load_selection":{"cwe":{"mode":"date_range","start_date":"2026-11-01","end_date":"2026-11-30"}}}'
 
 # Materialize version rows after an exclusive dlt load high-water mark
 make dbt-run DBT_SELECT=stg_version \
-  DBT_VARS='{"load_selection":{"mode":"after","load_date":"2026-11-12","load_id":"1794524485.279853"}}'
+  DBT_VARS='{"load_selection":{"cwe":{"mode":"after","load_date":"2026-11-12","load_id":"1794524485.279853"}}}'
 ```
 
 All selection modes ignore loads without a successful dlt completion marker. The

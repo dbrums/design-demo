@@ -11,11 +11,12 @@ The small `get_column_names` override preserves dbt's column quoting
 for `references` during contract-enforced inserts (dbt-duckdb 1.11).
 
 Landing files use Hive-style `load_date` and `load_id` partitions. Airflow passes the
-completed load IDs to dbt as `load_selection: {mode: load_ids, load_ids: [...]}`.
+completed load IDs to dbt as `load_selection: {cwe: {mode: load_ids, load_ids: [...]}}`.
 Staging models compile them into literal load-ID partition predicates, materialize
 the snapshot in DuckDB, and then build the
-`reporting` schema. When `load_selection` is absent, the `selected_loads` model queries
-dlt's flat `_dlt_loads` markers and selects the newest completed load. The
+`reporting` schema. The project's default selection is `{cwe: {mode: latest}}`:
+the `selected_loads` model queries dlt's flat `_dlt_loads` markers and selects the
+newest completed load. Missing source entries in an explicit selection are errors. The
 `cwe_reporting` selector builds and tests the complete product.
 
 Neither Airflow's default `last` policy nor direct dbt `latest` selection assumes a
@@ -38,22 +39,25 @@ than one load:
 
 ```yaml
 # Select one completed load identified by its landing date and ID.
-load_selection: {mode: exact, load_date: "2026-11-12", load_id: "123.456"}
+load_selection: {cwe: {mode: exact, load_date: "2026-11-12", load_id: "123.456"}}
 
 # Select every load on an inclusive range of UTC load dates.
-load_selection: {mode: date_range, start_date: "2026-11-01", end_date: "2026-11-30"}
+load_selection: {cwe: {mode: date_range, start_date: "2026-11-01", end_date: "2026-11-30"}}
 
 # Select loads across every date partition containing their files.
-load_selection: {mode: load_ids, load_ids: ["123.456", "125.789"]}
+load_selection: {cwe: {mode: load_ids, load_ids: ["123.456", "125.789"]}}
 
 # Select all retained history.
-load_selection: {mode: all}
+load_selection: {cwe: {mode: all}}
+
+# Select the previous seven UTC dates plus today (both bounds inclusive).
+load_selection: {cwe: {mode: lookback, days: 7}}
 
 # Select loads after an exclusive dlt load high-water mark.
-load_selection: {mode: after, load_date: "2026-11-12", load_id: "123.456"}
+load_selection: {cwe: {mode: after, load_date: "2026-11-12", load_id: "123.456"}}
 ```
 
-Use `--vars '{load_selection: {mode: latest}}'` to request the default latest-load
+Use `--vars '{load_selection: {cwe: {mode: latest}}}'` to request the default latest-load
 behavior explicitly. Every mode excludes packages without a successful `_dlt_loads`
 marker. Every mode resolves to completed load IDs in `selected_loads`, and models
 use those IDs as literal Hive partition filters. Date modes first match actual
@@ -78,6 +82,11 @@ dependent models/tests run. It is replaced on each build and does not track whic
 loads were previously transformed. Repeating a selection processes matching loads
 again; transformations must tolerate retries and overlapping windows.
 
+`lookback.days` is a non-negative integer; `0` means today only. The UTC anchor is
+`run_started_at`, fixed for this dbt invocation. A later invocation/retry can have
+a different window; use explicit `date_range` bounds or load IDs for reproducible
+historical replay. Future-dated packages are excluded. Empty windows select no rows.
+
 Each pipeline owns its selection/window policy. Lookback windows should account
 for delayed package completion and processing outages. Loads missed outside that
 window require an explicit replay using load IDs, `exact`, or a wider date range.
@@ -88,6 +97,41 @@ selection can empty ordinary table models; incremental/history models must prese
 their intended state. Rebuild history-aware models from retained input in a
 clean/isolated database using `mode: all`, with `--full-refresh` where appropriate.
 Publication recovery remains separate; follow the recovery runbook below.
+
+### Multiple sources
+
+Keys in `load_selection` are dbt source names, not DAG IDs or table names:
+
+```yaml
+load_selection:
+  cwe: {mode: exact, load_date: "2026-11-26", load_id: "123.456"}
+  other: {mode: lookback, days: 7}
+```
+
+Each source declares its own `_dlt_loads` relation and landing locations in dbt.
+The pipeline-owned `selected_loads` model resolves each source explicitly, for example:
+
+```sql
+{{ config(materialized='table', schema='pipeline_state') }}
+select * from (
+    {{ resolve_selected_loads('cwe', env_var('DLT_LANDING_PATH')) }}
+)
+union all
+select * from (
+    {{ resolve_selected_loads('other', env_var('OTHER_LANDING_PATH')) }}
+)
+```
+
+Staging models use `selected_load_predicate('other', 'relation_alias')` for that
+source. The resolved table stores `(source_name, load_id)`, so identical load IDs
+from different sources do not leak into each other's selection. There is no global
+source registry: each dbt project owns its source declarations and resolver calls.
+
+Airflow's builder requires `ingest_source` to identify the dbt source populated by
+its ingestion task. Normal runs update only that source's selection, preserving
+other entries in `dbt_vars.load_selection`. Replay entries override the corresponding
+configured source entries; unspecified entries remain configured. Explicit replay
+entries must not use `latest`. Freshness still receives base dbt variables unchanged.
 
 `weakness_by_abstraction.py` demonstrates a local dbt Python model: dbt passes the
 `stg_weakness` relation to Pandas, Pandas builds the summary DataFrame, and dbt-duckdb
@@ -127,14 +171,14 @@ through Make when needed:
 
 ```bash
 make dbt-run \
-  DBT_VARS='{"load_selection":{"mode":"exact","load_date":"2026-11-12","load_id":"123.456"}}'
+  DBT_VARS='{"load_selection":{"cwe":{"mode":"exact","load_date":"2026-11-12","load_id":"123.456"}}}'
 ```
 
 The same Airflow DAG supports explicit manual replay without extracting again:
 
 ```bash
 airflow dags trigger cwe_ingest --conf \
-  '{"run_mode":"replay","load_selection":{"mode":"load_ids","load_ids":["123.456"]}}'
+  '{"run_mode":"replay","load_selection":{"cwe":{"mode":"load_ids","load_ids":["123.456"]}}}'
 ```
 
 Publication defaults off; add `"publish": true` to intentionally publish the replay.

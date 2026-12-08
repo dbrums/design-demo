@@ -342,7 +342,7 @@ containing files for a resumed load. No new attempt date is attached to those ID
 A particular load can be rebuilt by passing its partition values:
 
 ```bash
---vars '{"load_selection":{"mode":"exact","load_date":"2026-11-12","load_id":"1794524555.932553"}}'
+--vars '{"load_selection":{"cwe":{"mode":"exact","load_date":"2026-11-12","load_id":"1794524555.932553"}}}'
 ```
 
 A range or the entire history can be replayed with source-specific staging logic.

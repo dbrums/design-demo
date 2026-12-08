@@ -91,7 +91,7 @@ def test_cwe_dbt_preserves_nested_fields(tmp_path, mode):
             "--profiles-dir",
             str(project),
             "--vars",
-            json.dumps({"load_selection": selection}),
+            json.dumps({"load_selection": {"cwe": selection}}),
             "--selector",
             "cwe_reporting",
         ],

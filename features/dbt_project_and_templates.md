@@ -43,10 +43,11 @@ A local package is supported for monorepos, though dbt notes that packages neste
 
 The current shared candidates need some parameterization first. In particular:
 
-- `selected_load.sql` hardcodes `source('cwe', '_dlt_loads')`.
+- `selected_load.sql` now accepts dbt source names and landing paths explicitly;
+  each project's `selected_loads` model wires its source-specific resolver calls.
 - `test_actual_versus_expected_counts` hardcodes the `cwe` source and `version` table.
 - Shared macros should accept source names or relations, or read names from package-scoped vars.
-- Package macros should be invoked through their namespace where practical, such as `common_dlt.selected_load_predicate(...)`.
+- Package macros should be invoked through their namespace where practical, such as `common_dlt.selected_load_predicate('cwe', 'relation_alias')`.
 - Pipeline-specific models, source declarations, and expected-count semantics should stay in each project.
 
 A small Cookiecutter/Copier template would still be useful for creating the whole pipeline bundle:

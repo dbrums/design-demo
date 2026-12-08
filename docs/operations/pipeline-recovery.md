@@ -126,24 +126,30 @@ In a configured Airflow environment, a CWE replay request is:
 
 ```bash
 airflow dags trigger cwe_ingest --conf \
-  '{"run_mode":"replay","load_selection":{"mode":"load_ids","load_ids":["123.456"]}}'
+  '{"run_mode":"replay","load_selection":{"cwe":{"mode":"load_ids","load_ids":["123.456"]}}}'
 ```
 
 Add `"publish": true` to opt in to Oracle publication. A history-aware pipeline can
-instead use `{"run_mode":"replay","load_selection":{"mode":"all"}}`.
+instead use `{"run_mode":"replay","load_selection":{"cwe":{"mode":"all"}}}`.
 Missing selection or `mode: latest` is rejected before extraction. Each dbt project
 validates the fields/meaning of its explicit selection. The builder accepts the
 project's `dbt_target`, `dbt_vars`, and optional `dbt_selector`; replay does not reset
 the configured DuckDB or automatically add `--full-refresh`.
 
 - `multiple_load_policy=all_returned` means loads returned by one ingestion.
-- `load_selection: {mode: all}` means all retained, completed landing history.
+- `load_selection: {cwe: {mode: all}}` means all retained, completed CWE landing history.
   Hold that history unchanged during rebuild/retries or use fixed load IDs.
 - Date modes match actual landing directories, resolve completed IDs, and process
   whole loads. Selections do not exclude previously transformed loads. Each pipeline
   owns its processing window and recovery procedure; replay explicit load IDs or a
   wider date range when missed loads fall outside the normal window. Repeated input
   must be safe for the consuming models.
+- Selections are keyed by dbt source name. Normal runs replace only the builder's
+  `ingest_source` entry; other configured selections remain intact. Replay overrides
+  the supplied source entries, preserving unspecified configured entries.
+- `{mode: lookback, days: N}` selects package dates from the dbt invocation's UTC date minus
+  N days through today, inclusive. `days=0` selects today. A later retry can move
+  the window; use fixed date ranges/load IDs for reproducible recovery.
 - Selecting all history does not automatically reconstruct incremental/SCD2 state.
   Follow the project's initial-state, ordering, and rebuild/restore procedure. Do
   not blindly add `--full-refresh` or publish old results over newer Oracle data.

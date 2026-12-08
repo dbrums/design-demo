@@ -18,6 +18,7 @@ def build_pipeline(
     dags_directory: Path,
     project_venv: str,
     ingest_callable: str,
+    ingest_source: str,
     landing_url: str,
     landing_dataset: str,
     landing_path: str,
@@ -56,7 +57,7 @@ def build_pipeline(
     ) -> dict[str, Any] | None:
         options = _run_options(dag_run.conf or {}, dag_run.run_type)
         if options["run_mode"] == "replay":
-            return options["load_selection"]
+            return {**dbt_vars.get("load_selection", {}), **options["load_selection"]}
         if completed_load is None:
             raise ValueError("Normal runs require a successful ingest result")
         if not completed_load["load_ids"]:
@@ -64,7 +65,10 @@ def build_pipeline(
                 "No new load package; freshness passed, skipping build/publication"
             )
             return None
-        return _build_load_selection(completed_load, multiple_load_policy)
+        return {
+            **dbt_vars.get("load_selection", {}),
+            ingest_source: _build_load_selection(completed_load, multiple_load_policy),
+        }
 
     @task.short_circuit
     def should_publish(artifacts_path: str, dag_run: Any = None) -> bool:
@@ -123,10 +127,17 @@ def _run_options(conf: dict[str, Any], run_type: str) -> dict[str, Any]:
             raise ValueError("Replay requires an explicitly triggered manual run")
         if (
             not isinstance(selection, dict)
-            or not selection.get("mode")
-            or selection["mode"] == "latest"
+            or not selection
+            or any(
+                not isinstance(value, dict)
+                or not value.get("mode")
+                or value["mode"] == "latest"
+                for value in selection.values()
+            )
         ):
-            raise ValueError("Replay requires explicit load_selection, not latest")
+            raise ValueError(
+                "Replay requires source-keyed explicit load_selection, not latest"
+            )
         # Each dbt project validates the fields/semantics of its selection modes.
     elif selection is not None:
         raise ValueError("load_selection requires run_mode=replay")

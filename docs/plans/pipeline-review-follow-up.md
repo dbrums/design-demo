@@ -22,7 +22,7 @@ Addresses review finding 1. Work in `support/common/airflow_tasks.py`, the CWE
   returned by that ingestion, not all landing history. Accept only `last` and
   `all_returned`; reject the old `all` spelling without a compatibility alias.
   Do not claim that list position establishes business chronology for other sources.
-- Keep dbt's separate `load_selection: {mode: all}` unchanged: that means all retained
+- Keep dbt's separate `load_selection: {cwe: {mode: all}}`: that means all retained
   landing history with successful completion markers. An ingestion-return policy
   and a dbt input-selection mode are different settings, despite the old shared name.
 - Stop attaching the retry attempt's current date to an existing load's identity.
@@ -124,7 +124,7 @@ explicit dbt selection instead. A manual full-history request could be:
 ```json
 {
   "run_mode": "replay",
-  "load_selection": {"mode": "all"},
+  "load_selection": {"cwe": {"mode": "all"}},
   "publish": false
 }
 ```

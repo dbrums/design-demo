@@ -39,6 +39,7 @@ def cwe_ingest() -> None:
     build_pipeline(
         dags_directory=DAGS_DIR,
         ingest_callable="support.cwe.ingest:run_ingest",
+        ingest_source="cwe",
         landing_url=LANDING_URL,
         landing_dataset=LANDING_DATASET,
         landing_path=f"{LANDING_URL}/{LANDING_DATASET}",

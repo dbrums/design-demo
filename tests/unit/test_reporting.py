@@ -9,7 +9,6 @@ import duckdb
 import oracledb
 import pytest
 from support.common import reporting
-from support.common.reporting import _reporting_batches
 
 from reporting_ddl import (
     ReportingColumn,
@@ -17,17 +16,6 @@ from reporting_ddl import (
     generate_oracle_ddl,
     inspect_reporting_tables,
 )
-
-
-class FakeRows:
-    def __init__(self, rows: list[tuple[str, ...]]) -> None:
-        self.rows = rows
-        self.offset = 0
-
-    def fetchmany(self, size: int) -> list[tuple[str, ...]]:
-        rows = self.rows[self.offset : self.offset + size]
-        self.offset += len(rows)
-        return rows
 
 
 class FakeOracleCursor:
@@ -43,6 +31,7 @@ class FakeOracleCursor:
         self.description = []
         self.rowcount = 0
         self.statements: list[str] = []
+        self.batch_sizes: list[int] = []
         self.bind_sizes = ()
 
     def execute(self, sql: str, **parameters: Any) -> None:
@@ -76,6 +65,7 @@ class FakeOracleCursor:
         name = sql.split()[2]
         self.rows[name].extend(rows)
         self.rowcount = len(rows)
+        self.batch_sizes.append(len(rows))
 
     def setinputsizes(self, *args: Any) -> None:
         self.bind_sizes = args
@@ -110,7 +100,7 @@ def _dbt_artifacts(
     *,
     status: str = "success",
     publish_enabled: bool = True,
-    strategy: str = "replace",
+    strategy: object = "replace",
     **publish_options: Any,
 ) -> tuple[Path, Path]:
     artifact_path = path / "artifacts"
@@ -158,13 +148,24 @@ def _patch_oracle(
     )
 
 
-def test_reporting_batches_use_configured_row_limit(monkeypatch) -> None:
+def test_publish_uses_configured_row_limit(tmp_path, monkeypatch) -> None:
+    database = tmp_path / "pipeline.duckdb"
+    _reporting_database(database)
+    with duckdb.connect(str(database)) as source:
+        source.execute(
+            "INSERT INTO reporting.summary SELECT i, 'row' FROM range(2, 5) r(i)"
+        )
+    manifest, results = _dbt_artifacts(tmp_path)
+    cursor = FakeOracleCursor({"SUMMARY": {"id", "label"}})
+    _patch_oracle(monkeypatch, FakeOracleConnection(cursor))
     monkeypatch.setenv("ORACLE_REPORTING_BATCH_ROWS", "2")
-    source = FakeRows([("a",), ("b",), ("c",), ("d",)])
 
-    batches = list(_reporting_batches(source))
+    counts = reporting.publish_reporting(
+        database, manifest_path=manifest, run_results_path=results
+    )
 
-    assert [len(batch) for batch in batches] == [2, 2]
+    assert counts == {"summary": 4}
+    assert cursor.batch_sizes == [2, 2]
 
 
 def test_reporting_tables_are_inspected_from_duckdb(tmp_path: Path) -> None:
@@ -384,6 +385,7 @@ def test_publish_empty_and_repeated_inputs(tmp_path, monkeypatch, strategy):
     "strategy,options,error",
     [
         ("upsert", {}, "unknown publication strategy"),
+        (["merge"], {}, r"model\.test_project\.summary: unknown publication strategy"),
         ("merge", {}, "requires unique_key"),
         ("merge", {"unique_key": "id"}, "list of columns"),
         ("merge", {"unique_key": ["id", "id"]}, "duplicate columns"),
@@ -484,10 +486,21 @@ def test_target_description_preserves_column_order_and_native_bind_types():
 
 
 @pytest.mark.parametrize("size", ["0", "-1"])
-def test_reporting_batches_reject_nonpositive_limits(monkeypatch, size):
+def test_publish_rejects_invalid_batch_limit_before_oracle_sql(
+    tmp_path, monkeypatch, size
+):
+    database = tmp_path / "pipeline.duckdb"
+    _reporting_database(database)
+    manifest, results = _dbt_artifacts(tmp_path)
+    cursor = FakeOracleCursor({"SUMMARY": {"id", "label"}})
+    _patch_oracle(monkeypatch, FakeOracleConnection(cursor))
     monkeypatch.setenv("ORACLE_REPORTING_BATCH_ROWS", size)
+
     with pytest.raises(ValueError, match="greater than zero"):
-        list(_reporting_batches(FakeRows([("keep",)])))
+        reporting.publish_reporting(
+            database, manifest_path=manifest, run_results_path=results
+        )
+    assert cursor.statements == []
 
 
 def test_missing_artifacts_raise_native_file_error(tmp_path):

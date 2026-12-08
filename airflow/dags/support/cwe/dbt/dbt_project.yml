@@ -12,6 +12,10 @@ snapshot-paths: ["snapshots"]
 
 clean-targets: ["target", "dbt_packages"]
 
+vars:
+  load_selection:
+    cwe: {mode: latest}
+
 models:
   cwe_project:
     +tags: ["cwe_reporting"]

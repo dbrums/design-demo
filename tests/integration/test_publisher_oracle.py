@@ -212,6 +212,16 @@ def test_merge_composite_keys_updates_defaults_clobs_and_repetition(workspace, u
     assert rows[-1][1].read() == "keep"
 
 
+def test_merge_key_can_be_a_quoted_duckdb_keyword(workspace):
+    w = workspace
+    name = w.target("quoted_key", "references NUMBER PRIMARY KEY, label VARCHAR2(100)")
+    w.model(name, """SELECT 1 AS "references", 'old' AS label""", key=["references"])
+    assert w.publish() == {name: 1}
+    w.model(name, """SELECT 1 AS "references", 'new' AS label""", key=["references"])
+    assert w.publish() == {name: 1}
+    assert w.rows(name, "references, label") == [(1, "new")]
+
+
 @pytest.mark.parametrize("strategy", ["replace", "append", "merge"])
 def test_empty_input_and_repetition(workspace, strategy):
     w = workspace

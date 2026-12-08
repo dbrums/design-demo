@@ -36,6 +36,7 @@ def pipeline_options(tmp_path):
     return dict(
         project_venv=str(PROJECT_ROOT / ".venv"),
         ingest_callable="support.fixture.ingest:run_ingest",
+        ingest_source="cwe",
         landing_url=str(tmp_path / "landing"),
         landing_dataset="fixture",
         landing_path=str(tmp_path / "landing/fixture"),
@@ -136,21 +137,20 @@ def test_normal_is_default(dag, run_type) -> None:
     request = run_request(run_type=run_type)
     assert dag.get_task("route").python_callable(request) == "ingest"
     assert dag.get_task("select_input").python_callable(COMPLETED_LOAD, request) == {
-        "mode": "load_ids",
-        "load_ids": ["125.789"],
+        "cwe": {"mode": "load_ids", "load_ids": ["125.789"]},
     }
     assert dag.get_task("should_publish").python_callable("artifacts", request)
 
 
 @pytest.mark.parametrize("publish", [None, False, True])
 def test_replay_requires_opt_in_to_publish(dag, publish) -> None:
-    conf = {"run_mode": "replay", "load_selection": {"mode": "all"}}
+    conf = {"run_mode": "replay", "load_selection": {"cwe": {"mode": "all"}}}
     if publish is not None:
         conf["publish"] = publish
     request = run_request(conf)
     assert dag.get_task("route").python_callable(request) == "select_input"
     assert dag.get_task("select_input").python_callable(None, request) == {
-        "mode": "all"
+        "cwe": {"mode": "all"}
     }
     assert dag.get_task("should_publish").python_callable("artifacts", request) is (
         publish is True
@@ -163,6 +163,11 @@ def test_replay_requires_opt_in_to_publish(dag, publish) -> None:
         ({"run_mode": "typo"}, "manual"),
         ({"run_mode": "replay"}, "manual"),
         ({"run_mode": "replay", "load_selection": {"mode": "latest"}}, "manual"),
+        (
+            {"run_mode": "replay", "load_selection": {"cwe": {"mode": "latest"}}},
+            "manual",
+        ),
+        ({"run_mode": "replay", "load_selection": {"mode": "all"}}, "manual"),
         ({"run_mode": "replay", "load_selection": {"mode": "all"}}, "scheduled"),
         ({"load_selection": {"mode": "all"}}, "manual"),
         ({"publish": "false"}, "manual"),
@@ -258,7 +263,7 @@ def test_failures_propagate_to_the_publish_leaf(dag, failed_task, replay):
 def test_completed_empty_snapshot_is_not_treated_as_no_package(dag):
     assert dag.get_task("select_input").python_callable(
         {"load_ids": ["empty-snapshot"], "row_count": 0}, run_request()
-    ) == {"mode": "load_ids", "load_ids": ["empty-snapshot"]}
+    ) == {"cwe": {"mode": "load_ids", "load_ids": ["empty-snapshot"]}}
 
 
 def test_build_only_replay_skips_publication_after_success(dag, monkeypatch):
@@ -272,7 +277,7 @@ def test_build_only_replay_skips_publication_after_success(dag, monkeypatch):
                 "task": gate,
                 "ti": SimpleNamespace(map_index=-1),
                 "dag_run": run_request(
-                    {"run_mode": "replay", "load_selection": {"mode": "all"}}
+                    {"run_mode": "replay", "load_selection": {"cwe": {"mode": "all"}}}
                 ),
             }
         )
@@ -389,7 +394,7 @@ def test_dbt_commands_are_separate_and_preserve_build_xcom(dag):
         dag.get_task("select_input")
     )
     freshness = render_dbt_command(freshness_task)
-    selection = {"mode": "all"}
+    selection = {"cwe": {"mode": "all"}}
     build = render_dbt_command(transform_task, selection=selection)
     assert transform_task.op_kwargs["variables"]["load_selection"] == selection
     assert "source freshness" in freshness and "--select" not in freshness
@@ -405,13 +410,42 @@ def test_dbt_commands_are_separate_and_preserve_build_xcom(dag):
 def test_freshness_receives_base_vars_without_an_ingestion_selection(
     pipeline_options, tmp_path
 ):
-    variables = {"region": "EU", "load_selection": {"mode": "all"}}
+    variables = {"region": "EU", "load_selection": {"cwe": {"mode": "all"}}}
     with DAG("freshness_variables") as dag:
         build_pipeline(**pipeline_options, dbt_vars=variables, dags_directory=tmp_path)
     freshness = dag.get_task("freshness")
     assert freshness.op_kwargs["variables"] == variables
     assert "completed_load" not in freshness.op_kwargs
     assert dag.get_task("transform").op_kwargs["variables"]["region"] == "EU"
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_input_selection_preserves_other_sources(pipeline_options, tmp_path, replay):
+    configured = {
+        "cwe": {"mode": "latest"},
+        "other": {"mode": "lookback", "days": 7},
+    }
+    with DAG("source_selection") as dag:
+        build_pipeline(
+            **pipeline_options,
+            dbt_vars={"load_selection": configured},
+            dags_directory=tmp_path,
+        )
+    request = run_request(
+        {"run_mode": "replay", "load_selection": {"cwe": {"mode": "all"}}}
+        if replay
+        else {}
+    )
+    selected = dag.get_task("select_input").python_callable(
+        None if replay else COMPLETED_LOAD, request
+    )
+    assert selected == {
+        "cwe": {"mode": "all"}
+        if replay
+        else {"mode": "load_ids", "load_ids": ["125.789"]},
+        "other": {"mode": "lookback", "days": 7},
+    }
+    assert configured["cwe"] == {"mode": "latest"}
 
 
 @pytest.mark.parametrize("stale_source", [False, True], ids=["no-checks", "stale"])
@@ -446,7 +480,12 @@ def test_generated_commands_execute_with_nondefault_target(
         "dbt_project_dir": str(project),
         "dbt_target": "test",
         "dbt_selector": "",
-        "dbt_vars": {"fixture_note": "quotes ' and spaces", "freshness_status": 0},
+        "dbt_vars": {
+            "fixture_note": "quotes ' and spaces",
+            "freshness_status": 0,
+            # The ingest source gets its selection only before transform, not freshness.
+            "load_selection": {"other": {"mode": "lookback", "days": 7}},
+        },
     }
     with DAG("dbt_command_test") as dag:
         build_pipeline(**pipeline_options, dags_directory=tmp_path)
@@ -461,7 +500,7 @@ def test_generated_commands_execute_with_nondefault_target(
     request = run_request(
         {
             "run_mode": "replay",
-            "load_selection": {"mode": "all"},
+            "load_selection": {"cwe": {"mode": "all"}},
         }
     )
     selection = dag.get_task("select_input").python_callable(None, request)
@@ -514,7 +553,7 @@ def test_generated_commands_execute_with_nondefault_target(
 
 
 def test_project_owns_replay_selection_fields():
-    selection = {"mode": "project_specific", "batch": "kept-by-dbt"}
+    selection = {"other": {"mode": "project_specific", "batch": "kept-by-dbt"}}
     assert (
         _run_options({"run_mode": "replay", "load_selection": selection}, "manual")[
             "load_selection"

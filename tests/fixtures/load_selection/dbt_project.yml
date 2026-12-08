@@ -3,6 +3,10 @@ version: '1.0'
 config-version: 2
 profile: load_selection_test
 
+vars:
+  load_selection:
+    cwe: {mode: latest}
+
 models:
   load_selection_test:
     +materialized: table

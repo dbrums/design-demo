@@ -2,7 +2,7 @@
     with actual as (
         select count(*) as actual_count
         from {{ model }} as source_rows
-        where {{ selected_load_predicate('source_rows') }}
+        where {{ selected_load_predicate('cwe', 'source_rows') }}
     ),
     expected as (
         select
@@ -11,7 +11,7 @@
                 -1
             ) as expected_count
         from {{ source('cwe', 'version') }} as source_version
-        where {{ selected_load_predicate('source_version') }}
+        where {{ selected_load_predicate('cwe', 'source_version') }}
     )
     select
         actual.actual_count,
