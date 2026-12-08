@@ -11,4 +11,4 @@ select
     cast(cwe_view.content_history as json) as content_history,
     cast(cwe_view."references" as json) as "references"
 from {{ source('cwe', 'view') }} as cwe_view
-where {{ selected_load_predicate('cwe', 'cwe_view') }}
+where {{ cyber_dbt.selected_load_predicate('cwe', 'cwe_view') }}

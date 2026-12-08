@@ -15,8 +15,15 @@ clean-targets: ["target", "dbt_packages"]
 vars:
   load_selection:
     cwe: {mode: latest}
+  cyber_dbt:
+    landing_path_env_vars:
+      cwe: DLT_LANDING_PATH
 
 models:
+  cyber_dbt:
+    selected_loads:
+      +enabled: true
+      +tags: ["cwe_reporting"]
   cwe_project:
     +tags: ["cwe_reporting"]
     staging:

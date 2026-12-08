@@ -12,4 +12,4 @@ select
     cast(category.notes as json) as notes,
     cast(category.taxonomy_mappings as json) as taxonomy_mappings
 from {{ source('cwe', 'category') }} as category
-where {{ selected_load_predicate('cwe', 'category') }}
+where {{ cyber_dbt.selected_load_predicate('cwe', 'category') }}

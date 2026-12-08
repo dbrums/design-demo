@@ -2,26 +2,21 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
 import pytest
 import yaml
 
-PROJECT = Path(__file__).resolve().parents[2] / "airflow/dags/support/cwe/dbt"
+PROJECT = Path("airflow/dags/support/cwe/dbt")
 
 
 @pytest.mark.parametrize("mode", ["all", "exact", "date_range", "after"])
-def test_cwe_dbt_preserves_nested_fields(tmp_path, mode):
-    project = tmp_path / "project"
-    shutil.copytree(
-        PROJECT,
-        project,
-        ignore=shutil.ignore_patterns("target", "logs", "dbt_packages", ".user.yml"),
-    )
+def test_cwe_dbt_preserves_nested_fields(tmp_path, mode, installed_dbt_project):
+    project = installed_dbt_project(PROJECT)
     models = yaml.safe_load((project / "models/models.yml").read_text())["models"]
     landing = tmp_path / "landing"
     document = [
@@ -68,7 +63,11 @@ def test_cwe_dbt_preserves_nested_fields(tmp_path, mode):
     (landing / "_dlt_loads").mkdir()
     (landing / "_dlt_loads/completed.jsonl").write_text(
         json.dumps(
-            {"load_id": "test-load", "status": 0, "inserted_at": "2026-11-16T00:00:00"}
+            {
+                "load_id": "test-load",
+                "status": 0,
+                "inserted_at": datetime.now(UTC).isoformat(),
+            }
         )
         + "\n"
     )
@@ -80,33 +79,60 @@ def test_cwe_dbt_preserves_nested_fields(tmp_path, mode):
         selection.update(start_date="2026-11-16", end_date="2026-11-16")
     elif mode == "after":
         selection.update(load_date="2026-11-15", load_id="0")
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "dbt.cli.main",
-            "build",
-            "--project-dir",
-            str(project),
-            "--profiles-dir",
-            str(project),
-            "--vars",
-            json.dumps({"load_selection": {"cwe": selection}}),
-            "--selector",
-            "cwe_reporting",
-        ],
-        env={
-            **os.environ,
-            "DUCKDB_PATH": str(database),
-            "DLT_LANDING_PATH": str(landing),
-            "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
-        },
-        capture_output=True,
-        text=True,
-        timeout=90,
-        check=False,
+
+    def run_dbt(*args):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "dbt.cli.main",
+                *args,
+                "--project-dir",
+                str(project),
+                "--profiles-dir",
+                str(project),
+            ],
+            env={
+                **os.environ,
+                "DUCKDB_PATH": str(database),
+                "DLT_LANDING_PATH": str(landing),
+                "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
+            },
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    if mode == "all":
+        # Like the Airflow freshness task, run before a state table exists.
+        run_dbt("source", "freshness")
+    run_dbt(
+        "build",
+        "--vars",
+        json.dumps({"load_selection": {"cwe": selection}}),
+        "--selector",
+        "cwe_reporting",
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    manifest = json.loads((project / "target/manifest.json").read_text())
+    selected_loads = "model.cyber_dbt.selected_loads"
+    state = manifest["nodes"][selected_loads]
+    assert state["depends_on"]["nodes"] == ["source.cwe_project.cwe._dlt_loads"]
+    assert "cwe_reporting" in state["tags"]
+    for name in ("stg_category", "stg_view", "stg_weakness", "stg_version"):
+        node = manifest["nodes"][f"model.cwe_project.{name}"]
+        assert selected_loads in node["depends_on"]["nodes"]
+    publication = {
+        node["name"]: node["config"]["meta"]["publish"]
+        for node in manifest["nodes"].values()
+        if node["config"].get("meta", {}).get("publish", {}).get("enabled")
+    }
+    assert set(publication) == set(expected) | {"weakness_by_abstraction"}
+    assert all(
+        settings == {"enabled": True, "destination": "oracle", "strategy": "replace"}
+        for settings in publication.values()
+    )
     with duckdb.connect(str(database), read_only=True) as connection:
         assert connection.execute(
             "SELECT load_id FROM pipeline_state.selected_loads"

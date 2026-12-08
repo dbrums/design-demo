@@ -172,6 +172,12 @@ make setup
 make setup-airflow
 ```
 
+`make setup` installs the local `cyber_dbt` dependency for the CWE project.
+When deploying to a separate Airflow worker, ship both
+`airflow/dags/support/common/dbt` and `airflow/dags/support/cwe/dbt` in the same
+relative layout and run `make dbt-deps` in the worker's checkout before running
+the DAG.
+
 Copy the local configuration and choose new passwords before starting Oracle:
 
 ```bash

@@ -40,7 +40,7 @@ SQLFLUFF_PATHS := \
 	setup-runtime \
 	format lint lint-python lint-sql \
 	typecheck test test-unit test-dags test-publisher benchmark-publisher coverage \
-	dbt-parse dbt-test dbt-run dbt-build dbt-format \
+	dbt-deps dbt-parse dbt-test dbt-run dbt-build dbt-format \
 	reporting-ddl \
 	airflow-up airflow-password airflow-dags \
 	oracle-migrate \
@@ -49,6 +49,7 @@ SQLFLUFF_PATHS := \
 
 setup:
 	$(UV) sync --locked
+	$(MAKE) dbt-deps
 
 setup-notebooks:
 	$(UV) sync --locked --group notebooks
@@ -77,7 +78,7 @@ oracle-migrate:
 	docker compose exec -T oracle sqlplus -s "/ as sysdba" \
 		< oracle/migrations/001_add_category_load_metadata.sql
 
-airflow-up: setup-airflow
+airflow-up: setup-airflow dbt-deps
 	$(AIRFLOW_ENV) $(UV) run --project $(AIRFLOW_PROJECT_DIR) \
 		$(UV_ENV_FILE) airflow standalone
 
@@ -101,7 +102,7 @@ lint-python:
 	$(UV) run ruff check airflow/dags tests
 	$(UV) run ruff format --check airflow/dags tests
 
-lint-sql:
+lint-sql: dbt-deps
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
 		$(UV) run $(UV_ENV_FILE) \
 		sqlfluff lint $(SQLFLUFF_PATHS)
@@ -136,35 +137,38 @@ coverage:
 	$(AIRFLOW_ENV) $(UV) run --project $(AIRFLOW_PROJECT_DIR) \
 		pytest $(AIRFLOW_PYTEST_PATHS)
 
-dbt-parse: setup-runtime
+dbt-deps:
+	$(UV) run $(UV_ENV_FILE) dbt deps --project-dir $(DBT_PROJECT_DIR)
+
+dbt-parse: setup-runtime dbt-deps
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
 		$(UV) run $(UV_ENV_FILE) dbt parse \
 		--project-dir $(DBT_PROJECT_DIR) \
 		--profiles-dir $(DBT_PROFILES_DIR) \
 		--target $(DBT_TARGET) $(DBT_VARS_ARG)
 
-dbt-test: setup-runtime
+dbt-test: setup-runtime dbt-deps
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
 		$(UV) run $(UV_ENV_FILE) dbt test \
 		--project-dir $(DBT_PROJECT_DIR) \
 		--profiles-dir $(DBT_PROFILES_DIR) \
 		--target $(DBT_TARGET) $(DBT_VARS_ARG)
 
-dbt-run: setup-runtime
+dbt-run: setup-runtime dbt-deps
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
 		$(UV) run $(UV_ENV_FILE) dbt run \
 		--project-dir $(DBT_PROJECT_DIR) \
 		--profiles-dir $(DBT_PROFILES_DIR) \
 		--target $(DBT_TARGET) $(DBT_SELECT_ARG) $(DBT_VARS_ARG)
 
-dbt-build: setup-runtime
+dbt-build: setup-runtime dbt-deps
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
 		$(UV) run $(UV_ENV_FILE) dbt build \
 		--project-dir $(DBT_PROJECT_DIR) \
 		--profiles-dir $(DBT_PROFILES_DIR) \
 		--target $(DBT_TARGET) $(DBT_SELECT_ARG) $(DBT_VARS_ARG)
 
-dbt-format:
+dbt-format: dbt-deps
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \
 		$(UV) run $(UV_ENV_FILE) \
 		sqlfluff fix $(SQLFLUFF_PATHS)

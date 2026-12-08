@@ -1,0 +1,10 @@
+name: cyber_dbt
+version: '1.0.0'
+config-version: 2
+
+models:
+  cyber_dbt:
+    selected_loads:
+      +enabled: false
+      +materialized: table
+      +schema: pipeline_state

@@ -4,11 +4,20 @@ This project reads append-only CWE snapshots directly from dlt's gzip JSONL file
 destination. `DLT_LANDING_PATH` identifies the `cwe` dataset directory on local storage,
 NFS, or an S3-compatible object store.
 
-Nested category, view, and weakness fields remain JSON through staging and reporting
-and are published as Oracle 19c-compatible CLOBs with IS JSON check constraints.
-Objects/arrays are not flattened or double-encoded.
-The small `get_column_names` override preserves dbt's column quoting
-for `references` during contract-enforced inserts (dbt-duckdb 1.11).
+Staging casts nested category, view, and weakness fields to JSON for reporting.
+Oracle receives them as 19c-compatible CLOBs with IS JSON check constraints.
+
+Known limitation: these sources use DuckDB's inferred schema. DuckDB can fill in
+missing nested keys with JSON `null` or omit keys that it did not infer. The
+staging cast serializes the inferred value, so it cannot recover the original
+shape. For example, CWE-1021 gains `"Ordinal": null` in a related-weakness entry
+that originally omitted `Ordinal`. The nested-field preservation regression test
+is expected to fail until the reader preserves nested JSON directly again.
+
+The root `get_column_names` override delegates to `cyber_dbt` to preserve
+column quoting for `references` during contract-enforced inserts (dbt-duckdb 1.11).
+From the repository root, run `make dbt-deps` to install this local package
+before invoking dbt directly.
 
 Landing files use Hive-style `load_date` and `load_id` partitions. Airflow passes the
 completed load IDs to dbt as `load_selection: {cwe: {mode: load_ids, load_ids: [...]}}`.
@@ -109,23 +118,22 @@ load_selection:
 ```
 
 Each source declares its own `_dlt_loads` relation and landing locations in dbt.
-The pipeline-owned `selected_loads` model resolves each source explicitly, for example:
+This project enables the `cyber_dbt.selected_loads` model and configures its sources
+separately from the run's selection window:
 
-```sql
-{{ config(materialized='table', schema='pipeline_state') }}
-select * from (
-    {{ resolve_selected_loads('cwe', env_var('DLT_LANDING_PATH')) }}
-)
-union all
-select * from (
-    {{ resolve_selected_loads('other', env_var('OTHER_LANDING_PATH')) }}
-)
+```yaml
+vars:
+  cyber_dbt:
+    landing_path_env_vars:
+      cwe: DLT_LANDING_PATH
+      other: OTHER_LANDING_PATH
 ```
 
-Staging models use `selected_load_predicate('other', 'relation_alias')` for that
-source. The resolved table stores `(source_name, load_id)`, so identical load IDs
-from different sources do not leak into each other's selection. There is no global
-source registry: each dbt project owns its source declarations and resolver calls.
+Staging models use `cyber_dbt.selected_load_predicate('other', 'relation_alias')`
+for that source. The resolved table stores `(source_name, load_id)`, which isolates
+selections even when two sources produce the same load ID. Each project owns its
+source and landing-path configuration. See the
+[package guide](../../common/dbt/README.md) for consumer setup.
 
 Airflow's builder requires `ingest_source` to identify the dbt source populated by
 its ingestion task. Normal runs update only that source's selection, preserving

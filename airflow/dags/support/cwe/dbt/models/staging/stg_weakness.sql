@@ -28,4 +28,4 @@ select
     cast(weakness.functional_areas as json) as functional_areas,
     cast(weakness.affected_resources as json) as affected_resources
 from {{ source('cwe', 'weakness') }} as weakness
-where {{ selected_load_predicate('cwe', 'weakness') }}
+where {{ cyber_dbt.selected_load_predicate('cwe', 'weakness') }}

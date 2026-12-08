@@ -1,7 +1,6 @@
 import json
 import logging
 import os
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -450,18 +449,11 @@ def test_input_selection_preserves_other_sources(pipeline_options, tmp_path, rep
 
 @pytest.mark.parametrize("stale_source", [False, True], ids=["no-checks", "stale"])
 def test_generated_commands_execute_with_nondefault_target(
-    pipeline_options, tmp_path, stale_source
+    pipeline_options, tmp_path, stale_source, installed_dbt_project
 ):
-    project = tmp_path / "project"
-    shutil.copytree(PROJECT_ROOT / "tests/fixtures/load_selection", project)
-    (project / "macros").mkdir()
-    shutil.copyfile(
-        PROJECT_ROOT / "airflow/dags/support/cwe/dbt/macros/selected_load.sql",
-        project / "macros/selected_load.sql",
-    )
-    shutil.copyfile(
-        PROJECT_ROOT / "airflow/dags/support/cwe/dbt/models/state/selected_loads.sql",
-        project / "models/selected_loads.sql",
+    project = installed_dbt_project(
+        Path("tests/fixtures/load_selection"),
+        dbt_python=Path(pipeline_options["project_venv"]) / "bin/python",
     )
     if stale_source:
         sources = project / "models/sources.yml"
@@ -494,7 +486,6 @@ def test_generated_commands_execute_with_nondefault_target(
         **dag.get_task("transform").env,
         "TEST_DATABASE_PATH": str(tmp_path / "dbt.duckdb"),
         "TEST_LANDING_PATH": str(project / "landing"),
-        "DLT_LANDING_PATH": str(project / "landing"),
         "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
     }
     request = run_request(

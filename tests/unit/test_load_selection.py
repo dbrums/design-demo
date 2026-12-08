@@ -1,6 +1,5 @@
 import json
 import os
-import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -8,25 +7,14 @@ from pathlib import Path
 
 import duckdb
 import pytest
+import yaml
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_PROJECT = PROJECT_ROOT / "tests/fixtures/load_selection"
-MACRO_PATH = PROJECT_ROOT / "airflow/dags/support/cwe/dbt/macros/selected_load.sql"
-STATE_MODEL_PATH = MACRO_PATH.parents[1] / "models/state/selected_loads.sql"
+FIXTURE_PROJECT = Path("tests/fixtures/load_selection")
 
 
 @pytest.fixture
-def selection_project(tmp_path):
-    project = tmp_path / "project"
-    shutil.copytree(
-        FIXTURE_PROJECT,
-        project,
-        ignore=shutil.ignore_patterns(".user.yml", "logs", "target"),
-    )
-    (project / "macros").mkdir()
-    shutil.copyfile(MACRO_PATH, project / "macros/selected_load.sql")
-    shutil.copyfile(STATE_MODEL_PATH, project / "models/selected_loads.sql")
-    return project
+def selection_project(installed_dbt_project):
+    return installed_dbt_project(FIXTURE_PROJECT)
 
 
 def run_selection(project, database, selections, **extra_env):
@@ -217,16 +205,8 @@ def test_dbt_selects_completed_loads_across_partitions(
     assert [row[0] for row in rows] == expected_ids
 
 
-def test_repeated_selection_reprocesses_loads(tmp_path):
-    project = tmp_path / "project"
-    shutil.copytree(
-        FIXTURE_PROJECT,
-        project,
-        ignore=shutil.ignore_patterns(".user.yml", "logs", "target"),
-    )
-    (project / "macros").mkdir()
-    shutil.copyfile(MACRO_PATH, project / "macros/selected_load.sql")
-    shutil.copyfile(STATE_MODEL_PATH, project / "models/selected_loads.sql")
+def test_repeated_selection_reprocesses_loads(tmp_path, selection_project):
+    project = selection_project
     database = tmp_path / "selection.duckdb"
 
     def run():
@@ -288,16 +268,13 @@ def test_sources_have_independent_selections_and_lookback_boundaries(
         .replace("name: cwe", "name: other")
         .replace("TEST_LANDING_PATH", "OTHER_LANDING_PATH")
     )
-    (project / "models/selected_loads.sql").write_text(
-        "{{ config(materialized='table', schema='pipeline_state') }}\n"
-        "select * from (\n"
-        "{{ resolve_selected_loads('cwe', env_var('TEST_LANDING_PATH')) }}\n)\n"
-        "union all\nselect * from (\n"
-        "{{ resolve_selected_loads('other', env_var('OTHER_LANDING_PATH')) }}\n)\n"
-    )
+    config_path = project / "dbt_project.yml"
+    config = yaml.safe_load(config_path.read_text())
+    config["vars"]["cyber_dbt"]["landing_path_env_vars"]["other"] = "OTHER_LANDING_PATH"
+    config_path.write_text(yaml.safe_dump(config))
     (project / "models/selected_other_events.sql").write_text(
         "select row_id from {{ source('other', 'events') }} as landed\n"
-        "where {{ selected_load_predicate('other', 'landed') }}\n"
+        "where {{ cyber_dbt.selected_load_predicate('other', 'landed') }}\n"
     )
     today = datetime.now(UTC).date()
     for source_name, loads in {
