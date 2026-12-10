@@ -52,10 +52,10 @@ airflow/dags/
         └── dbt/                 # CWE-specific dbt project
 oracle/init/                     # Oracle reporting user
 reporting_ddl.py                 # read-only Oracle DDL generator
-runtime/landing/cwe/             # local durable landing (ignored)
-runtime/cwe.duckdb               # rebuildable dbt workspace (ignored)
-runtime/dlt/cwe_api/             # dlt working state (ignored)
-runtime/dbt/cwe_ingest/          # attempt-scoped dbt artifacts and logs (ignored)
+data_lake/landing/cwe/             # local durable landing (ignored)
+data_lake/cwe.duckdb               # rebuildable dbt workspace (ignored)
+data_lake/dlt/cwe_api/             # dlt working state (ignored)
+data_lake/dbt/cwe_ingest/          # attempt-scoped dbt artifacts and logs (ignored)
 ```
 
 ## Pipeline developer contract
@@ -120,7 +120,7 @@ tasks = build_pipeline(
     pipelines_dir=str(PIPELINES_DIR),
     database_path=str(DATABASE),
     dbt_project_dir=str(DAGS_DIR / "support/cwe/dbt"),
-    dbt_runs_dir=str(PROJECT_ROOT / "runtime/dbt" / DAG_ID),
+    dbt_runs_dir=str(PROJECT_ROOT / "data_lake/dbt" / DAG_ID),
     dbt_selector="cwe_reporting",
 )
 tasks["publish"].retries = 0
@@ -189,7 +189,7 @@ cp .env.example .env
 Local development defaults to:
 
 ```text
-runtime/landing/cwe/
+data_lake/landing/cwe/
 ├── _dlt_loads/
 ├── _dlt_pipeline_state/
 ├── _dlt_version/
@@ -266,8 +266,27 @@ docker compose exec -T oracle sqlplus -s "/ as sysdba" \
   < oracle/migrations/002_preserve_cwe_nested_fields.sql
 ```
 
-This adds columns without deleting existing rows. Rebuild and republish CWE
-afterward to populate them; fresh volumes already include the columns.
+This adds columns without deleting existing rows. Fresh volumes already include them.
+
+Existing Oracle schemas also need the reporting-table rename before the new dbt
+models publish. Pause the publishing DAG, apply earlier migrations as needed, then
+run:
+
+```bash
+docker compose exec -T oracle sqlplus -s "/ as sysdba" \
+  < oracle/migrations/003_prefix_cwe_reporting_tables.sql
+```
+
+The rename keeps existing rows. Update downstream SQL to the `rpt_` names and
+apply the reporting-key migration before resuming publication:
+
+```bash
+docker compose exec -T oracle sqlplus -s "/ as sysdba" \
+  < oracle/migrations/004_add_cwe_reporting_keys.sql
+```
+
+The next successful replace publication populates the new key columns. Fresh
+volumes already create the prefixed tables and key columns.
 
 ## dbt data flow
 
@@ -299,7 +318,7 @@ without running checks under the default warning settings. Do not turn dbt's
 no-checks warning into an error if relying on this behavior.
 
 Each Airflow run retains build manifests/results under
-`runtime/dbt/<dag_id>/<run_id>/transform_try_<n>/artifacts/`, with dbt logs alongside
+`data_lake/dbt/<dag_id>/<run_id>/transform_try_<n>/artifacts/`, with dbt logs alongside
 under `logs/`. Freshness artifacts/logs use the sibling `freshness_try_<n>` directory.
 Run IDs have `:` and `+` replaced by `_`. Attempt-specific directories prevent retries
 from overwriting previous output. The DAG does not run `dbt docs generate`; generate
@@ -339,9 +358,9 @@ Run the same CWE source against local file landing:
 
 ```bash
 PYTHONPATH=airflow/dags uv run python airflow/dags/support/cwe/ingest.py \
-  --landing-url runtime/landing \
+  --landing-url data_lake/landing \
   --dataset-name cwe \
-  --pipelines-dir runtime/dlt
+  --pipelines-dir data_lake/dlt
 ```
 
 Then build DuckDB from those files:
@@ -448,8 +467,8 @@ docs removal, manual replay/no-new-data handling, and per-task retry overrides
 deferred until a pipeline needs calendar-partition reprocessing.
 
 Published SQL models use enforced dbt contracts so a column name or type mismatch
-fails during the dbt build, before Oracle publication. The Pandas reporting model has
-declared column metadata but is not contract-enforced because it is a Python model.
+fails during the dbt build, before Oracle publication. The Pandas model runs in
+the intermediate layer, and its SQL reporting model enforces the output contract.
 
 Generate reviewed Oracle `CREATE TABLE` statements from the DuckDB reporting schema:
 
@@ -457,11 +476,14 @@ Generate reviewed Oracle `CREATE TABLE` statements from the DuckDB reporting sch
 make reporting-ddl
 ```
 
+For a workspace built before the `rpt_` rename, use a fresh DuckDB file when
+generating DDL so stale relations with the old names are excluded.
+
 The generator prints SQL to standard output. It can also write a file explicitly:
 
 ```bash
 uv run python -m reporting_ddl \
-  --database runtime/cwe.duckdb \
+  --database data_lake/cwe.duckdb \
   --output /tmp/reporting-tables.sql
 ```
 

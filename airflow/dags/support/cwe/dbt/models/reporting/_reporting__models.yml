@@ -1,39 +1,12 @@
 version: 2
 
 models:
-  - name: stg_version
-    description: "The single accepted CWE source version."
-    columns:
-      - name: content_version
-        data_tests: [not_null, unique]
-
-  - name: stg_weakness
-    columns:
-      - name: id
-        data_tests: [not_null, unique]
-      - name: name
-        data_tests: [not_null]
-
-  - name: stg_category
-    columns:
-      - name: id
-        data_tests: [not_null, unique]
-      - name: name
-        data_tests: [not_null]
-
-  - name: stg_view
-    columns:
-      - name: id
-        data_tests: [not_null, unique]
-      - name: name
-        data_tests: [not_null]
-
-  - name: weakness
+  - name: rpt_weakness
     description: "Final weakness reporting relation published to Oracle."
     config: &published_sql_model
       contract:
         enforced: true
-      meta: &oracle_publication
+      meta:
         owner: security_data
         data_product: cwe
         publish:
@@ -69,11 +42,13 @@ models:
       - {name: taxonomy_mappings, data_type: json}
       - {name: functional_areas, data_type: json}
       - {name: affected_resources, data_type: json}
+      - name: weakness_pk
+        data_type: varchar
+        data_tests: [not_null, unique]
 
-  - name: weakness_by_abstraction
-    description: "Pandas model summarizing distinct weaknesses by abstraction."
-    config:
-      meta: *oracle_publication
+  - name: rpt_weakness_by_abstraction
+    description: "Distinct weakness counts by abstraction published to Oracle."
+    config: *published_sql_model
     columns:
       - name: abstraction
         data_type: varchar
@@ -81,8 +56,11 @@ models:
       - name: weakness_count
         data_type: bigint
         data_tests: [not_null]
+      - name: abstraction_pk
+        data_type: varchar
+        data_tests: [not_null, unique]
 
-  - name: category
+  - name: rpt_category
     description: "Final category reporting relation published to Oracle."
     config: *published_sql_model
     columns:
@@ -98,8 +76,11 @@ models:
       - {name: references, data_type: json, quote: true}
       - {name: notes, data_type: json}
       - {name: taxonomy_mappings, data_type: json}
+      - name: category_pk
+        data_type: varchar
+        data_tests: [not_null, unique]
 
-  - name: classification_view
+  - name: rpt_classification_view
     description: "Final CWE classification-view reporting relation."
     config: *published_sql_model
     columns:
@@ -114,8 +95,11 @@ models:
       - {name: notes, data_type: json}
       - {name: content_history, data_type: json}
       - {name: references, data_type: json, quote: true}
+      - name: view_pk
+        data_type: varchar
+        data_tests: [not_null, unique]
 
-  - name: version_summary
+  - name: rpt_version_summary
     description: "Final CWE version metadata reporting relation."
     config: *published_sql_model
     columns:
@@ -124,3 +108,6 @@ models:
       - {name: total_weaknesses, data_type: bigint}
       - {name: total_categories, data_type: bigint}
       - {name: total_views, data_type: bigint}
+      - name: version_pk
+        data_type: varchar
+        data_tests: [not_null, unique]

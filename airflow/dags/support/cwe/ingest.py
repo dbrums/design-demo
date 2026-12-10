@@ -71,9 +71,9 @@ def run_ingest(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Load CWE into file landing")
-    parser.add_argument("--landing-url", default="runtime/landing")
+    parser.add_argument("--landing-url", default="data_lake/landing")
     parser.add_argument("--dataset-name", default="cwe")
-    parser.add_argument("--pipelines-dir", type=Path, default=Path("runtime/dlt"))
+    parser.add_argument("--pipelines-dir", type=Path, default=Path("data_lake/dlt"))
     arguments = parser.parse_args()
     run_ingest(
         destination=dlt.destinations.filesystem(

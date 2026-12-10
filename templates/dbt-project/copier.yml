@@ -1,0 +1,38 @@
+_templates_suffix: .jinja
+_envops:
+  variable_start_string: "[["
+  variable_end_string: "]]"
+
+project_name:
+  type: str
+  help: The name of the project (in lower_snake_case)
+  validator: >-
+    {% if not (project_name | regex_search('^[a-z][a-z_]*$')) %}
+    Use a lowercase letter followed by lowercase letters and underscores.
+    {% elif project_name in ['common', 'cyber_dbt', 'dbt'] %}
+    This name is reserved for shared tooling.
+    {% endif %}
+
+source_name:
+  type: str
+  help: The name of the source (in lower_snake_case)
+  validator: >-
+    {% if not (source_name | regex_search('^[a-z][a-z_]*$')) %}
+    Use a lowercase letter followed by lowercase letters and underscores.
+    {% elif source_name in ['common', 'cyber_dbt', 'dbt'] %}
+    This name is reserved for shared tooling.
+    {% endif %}
+
+warn_after_hours:
+  type: int
+  default: 1
+  validator: >-
+    {% if warn_after_hours < 1 %}Use a positive number of hours.{% endif %}
+
+error_after_hours:
+  type: int
+  default: 6
+  validator: >-
+    {% if error_after_hours <= warn_after_hours %}
+    Use a threshold greater than warn_after_hours.
+    {% endif %}

@@ -9,6 +9,8 @@ select
     cast(cwe_view.mapping_notes as json) as mapping_notes,
     cast(cwe_view.notes as json) as notes,
     cast(cwe_view.content_history as json) as content_history,
-    cast(cwe_view."references" as json) as "references"
+    cast(cwe_view."references" as json) as "references",
+    md5(cast(cwe_view.id as varchar)) as view_pk
 from {{ source('cwe', 'view') }} as cwe_view
 where {{ cyber_dbt.selected_load_predicate('cwe', 'cwe_view') }}
+{{ latest_cwe_entity('cwe_view', 'id') }}

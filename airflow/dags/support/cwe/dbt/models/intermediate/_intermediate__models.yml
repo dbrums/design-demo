@@ -1,0 +1,11 @@
+version: 2
+
+models:
+  - name: int_weakness_by_abstraction
+    description: "Distinct CWE weakness counts by abstraction, computed with Pandas."
+    columns:
+      - {name: abstraction, data_type: varchar}
+      - {name: weakness_count, data_type: bigint}
+      - name: abstraction_pk
+        data_type: varchar
+        data_tests: [not_null, unique]

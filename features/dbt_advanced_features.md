@@ -114,10 +114,10 @@ exposures:
     maturity: high
     description: CWE reporting tables published to Oracle.
     depends_on:
-      - ref('weakness')
-      - ref('category')
-      - ref('classification_view')
-      - ref('version_summary')
+      - ref('rpt_weakness')
+      - ref('rpt_category')
+      - ref('rpt_classification_view')
+      - ref('rpt_version_summary')
     owner:
       name: Security Data
       email: security-data@example.com

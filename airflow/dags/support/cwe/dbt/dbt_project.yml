@@ -29,6 +29,9 @@ models:
     staging:
       +schema: staging
       +materialized: table
+    intermediate:
+      +schema: intermediate
+      +materialized: table
     reporting:
       +schema: reporting
       +materialized: table

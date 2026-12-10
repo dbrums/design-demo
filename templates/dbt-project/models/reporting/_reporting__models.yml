@@ -1,0 +1,18 @@
+version: 2
+
+models:
+  - name: rpt_example_events
+    description: "Example Oracle publication. Replace with the project's reporting model."
+    config:
+      contract:
+        enforced: true
+      meta:
+        publish:
+          enabled: true
+          destination: oracle
+          strategy: merge
+          unique_key: [event_pk]
+    columns:
+      - name: event_pk
+        data_type: varchar
+        data_tests: [not_null, unique]

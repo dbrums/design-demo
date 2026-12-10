@@ -68,7 +68,7 @@ The filesystem landing layer is the durable system of record. DuckDB is rebuilda
 Current local layout:
 
 ```text
-runtime/
+data_lake/
 ├── landing/cwe/       # durable source data
 ├── dlt/cwe_api/       # dlt pipeline working state
 └── cwe.duckdb         # rebuildable transformation database
@@ -131,7 +131,7 @@ For sources requiring more elaborate reconciliation, multi-package atomicity, or
 
 dbt does not first copy all landing history into a raw DuckDB schema. Its sources are DuckDB table functions over the landing files.
 
-For example, [sources.yml](/Users/dbrumley/projects/cwe-api-dlt/airflow/dags/support/cwe/dbt/models/sources.yml:3) uses:
+For example, [_cwe__sources.yml](/Users/dbrumley/projects/cwe-api-dlt/airflow/dags/support/cwe/dbt/models/staging/cwe/_cwe__sources.yml:3) uses:
 
 ```sql
 read_json_auto(
@@ -222,7 +222,7 @@ Reporting models consume DuckDB staging tables rather than landing files directl
 The current reporting models are simple projections, plus one Pandas dataframe model:
 
 - SQL reporting models demonstrate conventional dbt SQL.
-- [weakness_by_abstraction.py](/Users/dbrumley/projects/cwe-api-dlt/airflow/dags/support/cwe/dbt/models/reporting/weakness_by_abstraction.py) demonstrates a dbt Python/Pandas model.
+- [int_weakness_by_abstraction.py](/Users/dbrumley/projects/cwe-api-dlt/airflow/dags/support/cwe/dbt/models/intermediate/int_weakness_by_abstraction.py) demonstrates a dbt Python/Pandas model.
 
 Only successful dbt models explicitly enabled through `config.meta.publish` are
 published to Oracle; schema placement alone does not opt a table into publication.

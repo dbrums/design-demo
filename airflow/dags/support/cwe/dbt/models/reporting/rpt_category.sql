@@ -10,5 +10,6 @@ select
     content_history,
     "references",
     notes,
-    taxonomy_mappings
+    taxonomy_mappings,
+    category_pk
 from {{ ref('stg_category') }}

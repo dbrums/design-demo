@@ -1,0 +1,4 @@
+packages:
+  - local: ../../../airflow/dags/support/common/dbt
+    name: cyber_dbt
+sha1_hash: b1f79553d5f2cc31097b70d0298609c9cb9f1276

@@ -78,11 +78,13 @@ Dates select **loads**, not fragments of their contents: once selected, every fi
 for that load is processed. Stable UTC package dates give each new load one date
 directory. Landing history must preserve that convention.
 
-Selection only defines which landed rows are visible. A multi-load model must still
-define its own semantics for snapshots, deduplication, upserts, deletes, or SCD2.
-The current CWE reporting models represent one snapshot and should normally use
-`latest` or `exact`; the other modes are building blocks for future historical and
-incremental models.
+Use `latest` or `exact` for a single snapshot. When a selection spans multiple
+loads, the detail reports retain the newest selected row per entity ID. The
+version report retains the newest selected row per content version. Landing date
+and load ID determine which row wins. Keys are derived from the entity ID or
+content version and stay stable across loads. Source counts are validated per
+load, and the source tests block publication on an empty selection. The
+abstraction report counts the resulting weaknesses per abstraction.
 
 ### Processing windows and replay
 
@@ -141,15 +143,23 @@ other entries in `dbt_vars.load_selection`. Replay entries override the correspo
 configured source entries; unspecified entries remain configured. Explicit replay
 entries must not use `latest`. Freshness still receives base dbt variables unchanged.
 
-`weakness_by_abstraction.py` demonstrates a local dbt Python model: dbt passes the
-`stg_weakness` relation to Pandas, Pandas builds the summary DataFrame, and dbt-duckdb
-materializes the returned DataFrame as a reporting table.
+Each source has its own folder under `models/staging/`. CWE source and staging
+model declarations live in `models/staging/cwe/_cwe__sources.yml` and
+`models/staging/cwe/_stg_cwe__models.yml`. The intermediate and reporting layers keep
+`_intermediate__models.yml` and `_reporting__models.yml` at their respective roots.
 
-Oracle-bound models declare `meta.publish` in `models.yml`. The shared publisher reads
-those declarations from the exact build's `manifest.json` and publishes only
+`int_weakness_by_abstraction.py` summarizes `stg_weakness` in Pandas and
+materializes the result in the intermediate schema. The contracted
+`rpt_weakness_by_abstraction` SQL model reads that result for publication.
+
+Oracle-bound `rpt_` models declare `meta.publish` in `_reporting__models.yml`.
+The shared publisher reads those declarations from the exact build's
+`manifest.json` and publishes only
 explicitly enabled models that succeeded according to its `run_results.json`.
 Published SQL models also enforce column contracts; reporting SQL therefore uses
 explicit projections instead of `select *`.
+Existing Oracle schemas need the reporting-key migration before publication.
+[Reporting migrations](../../../../../README.md#run-the-airflow-pipeline)
 
 Airflow stores build attempts under separate `transform_try_<n>` directories and
 freshness attempts under sibling `freshness_try_<n>` directories.

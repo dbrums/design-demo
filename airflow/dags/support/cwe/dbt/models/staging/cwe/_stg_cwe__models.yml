@@ -1,0 +1,44 @@
+version: 2
+
+models:
+  - name: stg_version
+    description: "Latest selected metadata for each CWE content version."
+    columns:
+      - name: content_version
+        data_tests: [not_null]
+      - name: version_pk
+        data_type: varchar
+        data_tests: [not_null, unique]
+
+  - name: stg_weakness
+    description: "Latest selected record for each CWE weakness ID."
+    columns:
+      - name: id
+        data_tests: [not_null]
+      - name: name
+        data_tests: [not_null]
+      - name: weakness_pk
+        data_type: varchar
+        data_tests: [not_null, unique]
+
+  - name: stg_category
+    description: "Latest selected record for each CWE category ID."
+    columns:
+      - name: id
+        data_tests: [not_null]
+      - name: name
+        data_tests: [not_null]
+      - name: category_pk
+        data_type: varchar
+        data_tests: [not_null, unique]
+
+  - name: stg_view
+    description: "Latest selected record for each CWE classification view ID."
+    columns:
+      - name: id
+        data_tests: [not_null]
+      - name: name
+        data_tests: [not_null]
+      - name: view_pk
+        data_type: varchar
+        data_tests: [not_null, unique]

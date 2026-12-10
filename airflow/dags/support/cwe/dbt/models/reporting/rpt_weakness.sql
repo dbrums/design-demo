@@ -26,5 +26,6 @@ select
     notes,
     taxonomy_mappings,
     functional_areas,
-    affected_resources
+    affected_resources,
+    weakness_pk
 from {{ ref('stg_weakness') }}

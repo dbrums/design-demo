@@ -1,0 +1,30 @@
+name: "[[ project_name ]]"
+version: "1.0.0"
+config-version: 2
+profile: "[[ project_name ]]"
+
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  load_selection:
+    "[[ source_name ]]": {mode: latest}
+  cyber_dbt:
+    landing_path_env_vars:
+      "[[ source_name ]]": DLT_LANDING_PATH
+
+models:
+  cyber_dbt:
+    selected_loads:
+      +enabled: true
+      +tags: ["[[ project_name ]]_reporting"]
+  "[[ project_name ]]":
+    +tags: ["[[ project_name ]]_reporting"]
+    staging:
+      +schema: staging
+      +materialized: table
+    intermediate:
+      +schema: intermediate
+      +materialized: table
+    reporting:
+      +schema: reporting
+      +materialized: table

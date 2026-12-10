@@ -48,18 +48,52 @@ paths in `vars.cyber_dbt.landing_path_env_vars`. Its staging models call
 source declarations and expected-count test because the test reads the CWE
 `version` table.
 
-A small Cookiecutter/Copier template would still be useful for creating the whole pipeline bundle:
+## Scaffold a dbt project
 
-```text
-main/<pipeline>/<pipeline>_ingest.py
-support/<pipeline>/ingest.py
-support/<pipeline>/dbt/dbt_project.yml
-support/<pipeline>/dbt/packages.yml
-support/<pipeline>/dbt/models/sources.yml
-support/<pipeline>/dbt/selectors.yml
+`make setup` installs Copier and dbt-bouncer with the development dependencies.
+Generate a project from the repository root:
+
+```bash
+uv run copier copy --defaults \
+  -d project_name=example -d source_name=my_source \
+  templates/dbt-project airflow/dags/support/example/dbt
 ```
 
-The template should contain dependency wiring and placeholders, not copies of shared macros or tests. Otherwise those copies will drift.
+Use the `airflow/dags/support/<project>/dbt` layout so the relative dependency on
+`cyber_dbt` resolves. The template accepts `warn_after_hours` and
+`error_after_hours` answers for `_dlt_loads`. The project name drives the dbt
+project, profile, and selector. The source name drives source references and
+the folder beneath `models/staging/`. Replace the example `events` table and
+`rpt_example_events` merge model with the project's real input and output grain.
+The scaffold includes the root schema-naming and DuckDB column-quoting macros.
 
-Add a lightweight pipeline template once a second production consumer reveals
-which project structure is common.
+Put each source's staging models, `_<source>__sources.yml`, and
+`_stg_<source>__models.yml` together in `models/staging/<source>/`. The intermediate
+and reporting layers each have a `_<layer>__models.yml` at the layer root. Model
+prefixes are `stg_`, `int_`, and `rpt_`.
+
+Validate the project's manifest from the repository root:
+
+```bash
+make dbt-conventions DBT_PROJECT_DIR=airflow/dags/support/example/dbt \
+  DUCKDB_PATH="$PWD/data_lake/example.duckdb" \
+  CWE_LANDING_PATH="$PWD/data_lake/landing/example"
+```
+
+`make dbt-conventions` installs local packages, runs `dbt parse`, and validates
+the project with dbt-bouncer. It also runs from `make check` and `make ci`.
+Each model declares one integer or string `<entity>_pk` column and tests it with
+`unique` and `not_null`. For an ephemeral intermediate with no standalone row grain, record
+the reason in the model's `config.meta.dbt-bouncer` and add
+`check_model_primary_key` to its `skip_checks` list.
+
+Staging models read one business source. Models staging dlt data also use
+`cyber_dbt.selected_load_predicate` to select completed loads. Python models
+belong in intermediate. Reporting models use SQL with enforced contracts, and
+Oracle merge publications use the declared primary key.
+
+Run the [scaffold smoke test](../tests/unit/test_dbt_scaffold.py) with
+`uv run pytest -q tests/unit/test_dbt_scaffold.py`. The test generates a scratch
+project, builds it from a fixture, and checks that a missing merge key and a
+misnamed source YAML fail the convention gate. See the [inventory plan](../docs/plans/inventory-pipeline.md)
+for the later dlt and Airflow work.

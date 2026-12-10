@@ -26,6 +26,8 @@ select
     cast(weakness.notes as json) as notes,
     cast(weakness.taxonomy_mappings as json) as taxonomy_mappings,
     cast(weakness.functional_areas as json) as functional_areas,
-    cast(weakness.affected_resources as json) as affected_resources
+    cast(weakness.affected_resources as json) as affected_resources,
+    md5(cast(weakness.id as varchar)) as weakness_pk
 from {{ source('cwe', 'weakness') }} as weakness
 where {{ cyber_dbt.selected_load_predicate('cwe', 'weakness') }}
+{{ latest_cwe_entity('weakness', 'id') }}

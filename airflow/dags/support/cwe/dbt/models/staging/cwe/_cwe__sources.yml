@@ -13,7 +13,15 @@ sources:
         )
     tables:
       - name: _dlt_loads
+        description: "dlt load records used to identify completed CWE snapshots and measure freshness."
         config:
+          meta:
+            dbt-bouncer:
+              reason: "The shared cyber_dbt package reads this load-control source."
+              skip_checks:
+                - check_source_not_orphaned
+                - check_source_used_by_models_in_same_directory
+                - check_source_used_by_only_one_model
           loaded_at_field: inserted_at
           freshness:
             warn_after: {count: 1, period: hour}
@@ -25,17 +33,21 @@ sources:
               union_by_name=true
             )
       - name: version
+        description: "CWE content version, release date, and expected resource counts for each snapshot."
       - name: category
+        description: "CWE categories and their relationships in each landed snapshot."
         data_tests:
           - test_actual_versus_expected_counts:
               arguments:
                 col_expected: total_categories
       - name: view
+        description: "CWE classification views, their members, and intended audiences for each snapshot."
         data_tests:
           - test_actual_versus_expected_counts:
               arguments:
                 col_expected: total_views
       - name: weakness
+        description: "CWE weakness definitions and their metadata for each landed snapshot."
         data_tests:
           - test_actual_versus_expected_counts:
               arguments:

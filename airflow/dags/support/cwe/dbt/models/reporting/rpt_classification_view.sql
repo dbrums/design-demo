@@ -9,5 +9,6 @@ select
     mapping_notes,
     notes,
     content_history,
-    "references"
+    "references",
+    view_pk
 from {{ ref('stg_view') }}

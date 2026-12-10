@@ -29,7 +29,9 @@ error blocks build/publication. Retrying build does not rerun freshness.
 Generate a documentation site separately if needed. Keep retained build manifests,
 run results, freshness results, and logs; do not delete existing catalogs. Freshness
 and build retain independent `freshness_try_<n>`/`transform_try_<n>` artifacts and logs
-under `runtime/dbt/<dag_id>/<sanitized-run-id>/`.
+under `data_lake/dbt/<dag_id>/<sanitized-run-id>/`.
+For deployments moving from `runtime/`, update any configured paths and rebuild
+before publishing a run whose stored artifact path points to the old directory.
 
 An incremental source finding nothing new is not necessarily a failure. After
 successful ingestion with no package, the task logs that outcome, runs normal

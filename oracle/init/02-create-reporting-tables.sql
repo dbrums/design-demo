@@ -3,7 +3,7 @@ WHENEVER SQLERROR EXIT SQL.SQLCODE
 ALTER SESSION SET CONTAINER = FREEPDB1;
 ALTER SESSION SET CURRENT_SCHEMA = reporting;
 
-CREATE TABLE category (
+CREATE TABLE rpt_category (
     id CLOB,
     name CLOB,
     status CLOB,
@@ -15,10 +15,11 @@ CREATE TABLE category (
     content_history CLOB CHECK (content_history IS JSON),
     references CLOB CHECK (references IS JSON),
     notes CLOB CHECK (notes IS JSON),
-    taxonomy_mappings CLOB CHECK (taxonomy_mappings IS JSON)
+    taxonomy_mappings CLOB CHECK (taxonomy_mappings IS JSON),
+    category_pk VARCHAR2(32 CHAR)
 );
 
-CREATE TABLE classification_view (
+CREATE TABLE rpt_classification_view (
     id CLOB,
     name CLOB,
     type CLOB,
@@ -29,18 +30,20 @@ CREATE TABLE classification_view (
     mapping_notes CLOB CHECK (mapping_notes IS JSON),
     notes CLOB CHECK (notes IS JSON),
     content_history CLOB CHECK (content_history IS JSON),
-    references CLOB CHECK (references IS JSON)
+    references CLOB CHECK (references IS JSON),
+    view_pk VARCHAR2(32 CHAR)
 );
 
-CREATE TABLE version_summary (
+CREATE TABLE rpt_version_summary (
     content_version CLOB,
     content_date DATE,
     total_weaknesses NUMBER(38),
     total_categories NUMBER(38),
-    total_views NUMBER(38)
+    total_views NUMBER(38),
+    version_pk VARCHAR2(32 CHAR)
 );
 
-CREATE TABLE weakness (
+CREATE TABLE rpt_weakness (
     id CLOB,
     name CLOB,
     abstraction CLOB,
@@ -68,12 +71,14 @@ CREATE TABLE weakness (
     notes CLOB CHECK (notes IS JSON),
     taxonomy_mappings CLOB CHECK (taxonomy_mappings IS JSON),
     functional_areas CLOB CHECK (functional_areas IS JSON),
-    affected_resources CLOB CHECK (affected_resources IS JSON)
+    affected_resources CLOB CHECK (affected_resources IS JSON),
+    weakness_pk VARCHAR2(32 CHAR)
 );
 
-CREATE TABLE weakness_by_abstraction (
+CREATE TABLE rpt_weakness_by_abstraction (
     abstraction CLOB,
-    weakness_count NUMBER(38)
+    weakness_count NUMBER(38),
+    abstraction_pk VARCHAR2(32 CHAR)
 );
 
 EXIT

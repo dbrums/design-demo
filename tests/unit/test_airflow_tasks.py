@@ -42,7 +42,7 @@ def pipeline_options(tmp_path):
         pipelines_dir=str(tmp_path / "dlt"),
         database_path=str(tmp_path / "fixture.duckdb"),
         dbt_project_dir=str(tmp_path / "dbt"),
-        dbt_runs_dir=str(tmp_path / "runtime/dbt/fixture"),
+        dbt_runs_dir=str(tmp_path / "data_lake/dbt/fixture"),
         dbt_selector="fixture",
     )
 
@@ -521,7 +521,7 @@ def test_generated_commands_execute_with_nondefault_target(
                 assert result.returncode != 0, result.stdout + result.stderr
                 results = json.loads(
                     next(
-                        (tmp_path / "runtime/dbt/fixture").rglob("sources.json")
+                        (tmp_path / "data_lake/dbt/fixture").rglob("sources.json")
                     ).read_text()
                 )
                 assert results["results"][0]["status"] == "error"

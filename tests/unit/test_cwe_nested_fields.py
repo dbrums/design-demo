@@ -17,7 +17,8 @@ PROJECT = Path("airflow/dags/support/cwe/dbt")
 @pytest.mark.parametrize("mode", ["all", "exact", "date_range", "after"])
 def test_cwe_dbt_preserves_nested_fields(tmp_path, mode, installed_dbt_project):
     project = installed_dbt_project(PROJECT)
-    models = yaml.safe_load((project / "models/models.yml").read_text())["models"]
+    reporting_yaml = project / "models/reporting/_reporting__models.yml"
+    models = yaml.safe_load(reporting_yaml.read_text())["models"]
     landing = tmp_path / "landing"
     document = [
         {"text": "Unicode é", "children": [{"flag": True, "value": None}]},
@@ -25,15 +26,17 @@ def test_cwe_dbt_preserves_nested_fields(tmp_path, mode, installed_dbt_project):
     ]
     expected = {}
     for name, source_name in [
-        ("category", "category"),
-        ("classification_view", "view"),
-        ("weakness", "weakness"),
-        ("version_summary", "version"),
+        ("rpt_category", "category"),
+        ("rpt_classification_view", "view"),
+        ("rpt_weakness", "weakness"),
+        ("rpt_version_summary", "version"),
     ]:
         model = next(model for model in models if model["name"] == name)
         row = {}
         for column in model["columns"]:
             field, data_type = column["name"], column["data_type"]
+            if field.endswith("_pk"):
+                continue
             row[field] = (
                 document
                 if data_type == "json"
@@ -128,7 +131,11 @@ def test_cwe_dbt_preserves_nested_fields(tmp_path, mode, installed_dbt_project):
         for node in manifest["nodes"].values()
         if node["config"].get("meta", {}).get("publish", {}).get("enabled")
     }
-    assert set(publication) == set(expected) | {"weakness_by_abstraction"}
+    assert set(publication) == set(expected) | {"rpt_weakness_by_abstraction"}
+    intermediate_id = "model.cwe_project.int_weakness_by_abstraction"
+    summary = manifest["nodes"]["model.cwe_project.rpt_weakness_by_abstraction"]
+    assert summary["depends_on"]["nodes"] == [intermediate_id]
+    assert manifest["nodes"][intermediate_id]["schema"] == "intermediate"
     assert all(
         settings == {"enabled": True, "destination": "oracle", "strategy": "replace"}
         for settings in publication.values()
@@ -137,10 +144,18 @@ def test_cwe_dbt_preserves_nested_fields(tmp_path, mode, installed_dbt_project):
         assert connection.execute(
             "SELECT load_id FROM pipeline_state.selected_loads"
         ).fetchall() == [("test-load",)]
+        assert connection.execute(
+            "SELECT abstraction, weakness_count "
+            "FROM reporting.rpt_weakness_by_abstraction"
+        ).fetchall() == [("test", 2)]
         for name, model in expected.items():
-            if name == "version_summary":
+            if name == "rpt_version_summary":
                 continue
-            staging = "stg_view" if name == "classification_view" else f"stg_{name}"
+            staging = (
+                "stg_view"
+                if name == "rpt_classification_view"
+                else f"stg_{name.removeprefix('rpt_')}"
+            )
             for relation in [f"staging.{staging}", f"reporting.{name}"]:
                 for column in model["columns"]:
                     if column["data_type"] != "json":

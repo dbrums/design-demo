@@ -17,6 +17,8 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "copier>=9.0,<10",
+    "dbt-bouncer>=4.8,<5",
     "nbstripout>=0.9.1",
     "pyright>=1.1.411",
     "pytest>=9.1.1",

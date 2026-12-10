@@ -1,0 +1,36 @@
+version: 2
+
+sources:
+  - name: "[[ source_name ]]"
+    description: "Completed and pending dlt packages on file landing"
+    config:
+      tags: ["[[ project_name ]]_reporting"]
+      external_location: >-
+        read_json_auto(
+          '{{ env_var("DLT_LANDING_PATH") }}/{name}/load_date=*/load_id=*/*.jsonl*',
+          hive_partitioning=true,
+          union_by_name=true
+        )
+    tables:
+      - name: _dlt_loads
+        description: "Load packages recorded by dlt, including their completion status."
+        config:
+          meta:
+            dbt-bouncer:
+              reason: "The shared cyber_dbt package reads this load-control source."
+              skip_checks:
+                - check_source_not_orphaned
+                - check_source_used_by_models_in_same_directory
+                - check_source_used_by_only_one_model
+          loaded_at_field: inserted_at
+          freshness:
+            warn_after: {count: [[ warn_after_hours ]], period: hour}
+            error_after: {count: [[ error_after_hours ]], period: hour}
+            filter: status = 0
+          external_location: >-
+            read_json_auto(
+              '{{ env_var("DLT_LANDING_PATH") }}/_dlt_loads/*.jsonl*',
+              union_by_name=true
+            )
+      - name: events
+        description: "Events landed by dlt for this project."

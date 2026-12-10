@@ -1,0 +1,122 @@
+custom_checks_dir: tooling/dbt_checks
+manifest_checks:
+  - name: check_model_names
+    include: "^models/staging/"
+    model_name_pattern: "^stg_[a-z0-9_]+$"
+  - name: check_model_names
+    include: "^models/intermediate/"
+    model_name_pattern: "^int_[a-z0-9_]+$"
+  - name: check_model_names
+    include: "^models/reporting/"
+    model_name_pattern: "^rpt_[a-z0-9_]+$"
+  - name: check_model_property_file_location
+    include: "^models/(staging|intermediate|reporting)/"
+    layout: per_directory
+  - name: check_model_documented_in_same_directory
+    include: "^models/(staging|intermediate|reporting)/"
+  - name: check_source_property_file_location
+  - name: check_source_layout
+
+  - name: check_model_directories
+    include: "^models"
+    permitted_sub_directories: [staging, intermediate, reporting]
+  - name: check_model_directories
+    include: "^models"
+    language: python
+    permitted_sub_directories: [intermediate]
+  - name: check_model_has_contracts_enforced
+    include: "^models/reporting/"
+  - name: check_model_columns_have_types
+    include: "^models/reporting/"
+  - name: check_model_description_populated
+    include: "^models/reporting/"
+  - name: check_oracle_publication
+
+  - name: check_model_primary_key
+  - name: check_model_column_has_specified_test
+    column_name_pattern: "^.+_pk$"
+    test_name: unique
+  - name: check_model_column_has_specified_test
+    column_name_pattern: "^.+_pk$"
+    test_name: not_null
+  - name: check_model_columns_have_relationship_tests
+    column_name_pattern: "^.+_fk$"
+
+  - name: check_staging_dependencies
+    include: "^models/staging/"
+  - name: check_lineage_source_cannot_be_used
+    exclude: "^models/staging/"
+  - name: check_lineage_permitted_upstream_models
+    include: "^models/intermediate/"
+    upstream_path_pattern: "^models/(staging|intermediate)/"
+  - name: check_lineage_permitted_upstream_models
+    include: "^models/reporting/"
+    upstream_path_pattern: "^models/(staging|intermediate|reporting)/"
+  - name: check_model_has_no_upstream_dependencies
+    include: "^models/(intermediate|reporting)/"
+  - name: check_model_min_downstream_models
+    include: "^models/(staging|intermediate)/"
+    min_number_of_models: 1
+  - name: check_model_does_not_rejoin_upstream_concepts
+    include: "^models/(intermediate|reporting)/"
+  - name: check_model_hard_coded_references
+  - name: check_model_does_not_use_cartesian_join
+    language: sql
+  - name: check_model_max_number_of_lines
+    max_number_of_lines: 200
+    severity: warn
+
+  - name: check_project_name
+    project_name_pattern: "^[a-z][a-z0-9_]*$"
+  - name: check_model_column_names
+    column_name_pattern: "^[a-z][a-z0-9_]*$"
+  - name: check_model_column_type_complies_to_column_name
+    column_name_pattern: "^(is|has)_.+$"
+    type_pattern: &boolean_type "(?i)^(boolean|bool|logical)$"
+  - name: check_model_column_name_complies_to_column_type
+    column_name_pattern: "^(is|has)_.+$"
+    type_pattern: *boolean_type
+  - name: check_model_column_type_complies_to_column_name
+    column_name_pattern: "^.+_(date|from|to)$"
+    type_pattern: &date_type "(?i)^date$"
+  - name: check_model_column_name_complies_to_column_type
+    column_name_pattern: "^.+_date$"
+    type_pattern: *date_type
+  - name: check_model_column_type_complies_to_column_name
+    column_name_pattern: "^.+_(at|from|to)$"
+    type_pattern: &timestamp_type "(?i)^(timestamp.*|datetime)$"
+  - name: check_model_column_name_complies_to_column_type
+    column_name_pattern: "^.+_at$"
+    type_pattern: *timestamp_type
+  - name: check_model_column_type_complies_to_column_name
+    column_name_pattern: "^.+_time$"
+    type_pattern: &time_type "(?i)^(time|time_ns|timetz|time (with|without) time zone)$"
+  - name: check_model_column_name_complies_to_column_type
+    column_name_pattern: "^.+_time$"
+    type_pattern: *time_type
+  - name: check_model_column_name_complies_to_column_type
+    column_name_pattern: "^.+_(cnt|count)$"
+    type_pattern: "(?i)^(u?(tinyint|smallint|integer|bigint|hugeint)|int([1248]|16|32|64|128)?|uint(8|16|32|64|128)|short|long|integral|signed|oid|bignum|varint)$"
+
+  - name: check_source_names
+    source_name_pattern: "^([a-z][a-z0-9_]*|_dlt_loads)$"
+  - name: check_source_description_populated
+  - name: check_source_top_level_description_populated
+  - name: check_source_freshness_populated
+    selector: "name:_dlt_loads"
+  - name: check_duplicate_sources
+  - name: check_source_not_orphaned
+  - name: check_source_used_by_models_in_same_directory
+  - name: check_source_used_by_only_one_model
+
+  - name: check_seed_csv_size
+    max_bytes: 1048576
+  - name: check_seed_description_populated
+  - name: check_seed_names
+    seed_name_pattern: "^seed_[a-z0-9_]+$"
+  - name: check_snapshot_description_populated
+  - name: check_snapshot_has_unique_key
+  - name: check_snapshot_names
+    snapshot_name_pattern: "^snapshot_[a-z0-9_]+$"
+  - name: check_exposure_description_populated
+  - name: check_exposure_has_owner

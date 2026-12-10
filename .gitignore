@@ -15,7 +15,7 @@ airflow/.venv/
 # Local databases and dbt artifacts
 *.duckdb
 *.duckdb.wal
-runtime/
+data_lake/
 airflow/dags/support/cwe/dbt/logs/
 airflow/dags/support/cwe/dbt/target/
 airflow/dags/support/cwe/dbt/dbt_packages/
