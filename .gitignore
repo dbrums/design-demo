@@ -16,6 +16,7 @@ airflow/.venv/
 *.duckdb
 *.duckdb.wal
 data_lake/
+inventory_source_data/
 airflow/dags/support/cwe/dbt/logs/
 airflow/dags/support/cwe/dbt/target/
 airflow/dags/support/cwe/dbt/dbt_packages/

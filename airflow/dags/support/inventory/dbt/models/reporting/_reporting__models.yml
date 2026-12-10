@@ -1,0 +1,15 @@
+version: 2
+
+models:
+  - name: rpt_example_events
+    description: "Scaffold report used to verify the inventory dbt project."
+    config:
+      contract:
+        enforced: true
+      meta:
+        publish:
+          enabled: false
+    columns:
+      - name: event_pk
+        data_type: varchar
+        data_tests: [not_null, unique]

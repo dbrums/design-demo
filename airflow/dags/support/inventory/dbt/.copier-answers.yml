@@ -1,0 +1,6 @@
+# Changes here affect future Copier updates.
+_src_path: templates/dbt-project
+error_after_hours: 6
+project_name: inventory
+source_name: inventory
+warn_after_hours: 1

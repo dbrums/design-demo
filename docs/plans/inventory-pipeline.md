@@ -36,6 +36,9 @@ for the developer workflow and the smoke test.
 paths and completed-load markers. Repeating ingestion with the same source files
 should produce no new package.
 
+See the [inventory fixture workflow](../../airflow/dags/support/inventory/README.md)
+for the generator, ingestion, and completed-load selection commands.
+
 ## Phase 3. Prove incremental behavior in DuckDB
 
 - Use `cyber_dbt` to stage records from selected completed loads. Keep

@@ -1,0 +1,7 @@
+selectors:
+  - name: inventory_reporting
+    description: "Reporting models and their tests"
+    definition:
+      method: tag
+      value: inventory_reporting
+      indirect_selection: eager
