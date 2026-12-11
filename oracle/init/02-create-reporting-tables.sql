@@ -81,4 +81,25 @@ CREATE TABLE rpt_weakness_by_abstraction (
     abstraction_pk VARCHAR2(32 CHAR)
 );
 
+CREATE TABLE rpt_inventory_current_stock (
+    stock_pk VARCHAR2(32 CHAR),
+    warehouse_id CLOB,
+    sku CLOB,
+    quantity_on_hand NUMBER(38),
+    occurred_at TIMESTAMP WITH TIME ZONE,
+    last_event_id CLOB,
+    PRIMARY KEY (stock_pk)
+);
+
+CREATE TABLE publication_watermarks (
+    target_name VARCHAR2(128 CHAR) PRIMARY KEY,
+    published_through TIMESTAMP(6)
+);
+
+CREATE TABLE publication_append_receipts (
+    target_name VARCHAR2(128 CHAR) NOT NULL,
+    batch_id VARCHAR2(256 CHAR) NOT NULL,
+    PRIMARY KEY (target_name, batch_id)
+);
+
 EXIT

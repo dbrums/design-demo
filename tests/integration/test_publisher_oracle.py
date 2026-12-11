@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
@@ -19,6 +20,7 @@ import oracledb
 import pytest
 from support.common import ingestion, reporting
 from support.common.oracle import OracleSettings, oracle_connection
+from support.inventory.generate import generate_batches
 
 pytestmark = [
     pytest.mark.integration,
@@ -116,7 +118,16 @@ def workspace(tmp_path, monkeypatch):
             created.append(name)
             return name
 
-        def model(name, query, strategy="merge", *, key=None, updates=None, view=False):
+        def model(
+            name,
+            query,
+            strategy="merge",
+            *,
+            key=None,
+            updates=None,
+            view=False,
+            append_batch_id=None,
+        ):
             with duckdb.connect(str(database)) as source:
                 source.execute(
                     f"CREATE OR REPLACE {'VIEW' if view else 'TABLE'} "
@@ -127,6 +138,8 @@ def workspace(tmp_path, monkeypatch):
                 options["unique_key"] = key
             if updates is not None:
                 options["update_columns"] = updates
+            if append_batch_id is not None:
+                options["append_batch_id"] = append_batch_id
             unique_id = f"model.publisher_fixture.{name}"
             nodes[unique_id] = {
                 "resource_type": "model",
@@ -371,11 +384,59 @@ def test_mixed_strategy_failure_rolls_back_prior_models_and_batches(workspace):
         assert w.rows(name) == [(1, "original")]
 
 
-@pytest.mark.parametrize("strategy", ["replace", "merge", "append"])
-def test_lost_commit_acknowledgment_does_not_imply_rollback(
-    workspace, monkeypatch, strategy
+@pytest.fixture
+def append_receipts(workspace, monkeypatch):
+    migration = (
+        PROJECT_ROOT / "oracle/migrations/007_create_publication_append_receipts.sql"
+    ).read_text()
+    definitions = migration.split(
+        "CREATE TABLE reporting.publication_append_receipts (", 1
+    )[1].split(");", 1)[0]
+    name = workspace.target("receipts", definitions)
+    monkeypatch.setattr(reporting, "_APPEND_RECEIPT_TABLE", name)
+    return name
+
+
+def test_append_receipts_roll_back_with_data_and_are_scoped_to_the_target(
+    workspace, append_receipts
 ):
     w = workspace
+    first = w.target("a_batch", "id NUMBER, label VARCHAR2(100)")
+    second = w.target("b_batch", "id NUMBER CHECK (id > 0), label VARCHAR2(100)")
+    w.model(first, "SELECT 1 AS id, 'first' AS label", "append", append_batch_id="a-1")
+    w.model(
+        second, "SELECT 0 AS id, 'second' AS label", "append", append_batch_id="a-1"
+    )
+    with pytest.raises(oracledb.IntegrityError, match="ORA-02290"):
+        w.publish()
+    assert w.rows(first) == w.rows(second) == []
+    assert w.rows(append_receipts, "target_name, batch_id") == []
+
+    w.model(
+        second, "SELECT 2 AS id, 'second' AS label", "append", append_batch_id="a-1"
+    )
+    assert w.publish() == {first: 1, second: 1}
+    assert w.publish() == {first: 0, second: 0}
+    assert w.rows(append_receipts, "target_name, batch_id") == [
+        (first, "a-1"),
+        (second, "a-1"),
+    ]
+
+    w.model(first, "SELECT 3 AS id, 'later' AS label", "append", append_batch_id="a-2")
+    assert w.publish() == {first: 1, second: 0}
+    assert w.rows(first) == [(1, "first"), (3, "later")]
+
+
+@pytest.mark.parametrize(
+    "strategy, batch_id",
+    [("replace", None), ("merge", None), ("append", None), ("append", "a-1")],
+)
+def test_lost_commit_acknowledgment_does_not_imply_rollback(
+    workspace, monkeypatch, request, strategy, batch_id
+):
+    w = workspace
+    if batch_id is not None:
+        request.getfixturevalue("append_receipts")
     name = w.target(
         "ack",
         "id NUMBER, label VARCHAR2(100)"
@@ -386,6 +447,7 @@ def test_lost_commit_acknowledgment_does_not_imply_rollback(
         "SELECT 1 AS id, 'value' AS label",
         strategy,
         key=["id"] if strategy == "merge" else None,
+        append_batch_id=batch_id,
     )
     real_connection = reporting.oracle_connection
 
@@ -406,8 +468,8 @@ def test_lost_commit_acknowledgment_does_not_imply_rollback(
         with pytest.raises(ConnectionError, match="lost commit"):
             w.publish()
     assert w.rows(name) == [(1, "value")]
-    w.publish()
-    assert len(w.rows(name)) == (2 if strategy == "append" else 1)
+    assert w.publish() == {name: 0 if batch_id else 1}
+    assert len(w.rows(name)) == (2 if strategy == "append" and batch_id is None else 1)
 
 
 @pytest.mark.parametrize("strategy", ["replace", "append", "merge"])
@@ -449,8 +511,13 @@ def test_null_then_long_values_numbers_dates_and_binary_binds(workspace, strateg
     assert rows[-1][7].read() == "日本語" * 20000
 
 
-def test_fixture_dlt_to_dbt_view_to_oracle(workspace, tmp_path, monkeypatch):
+@pytest.mark.parametrize("append_batch_id", [None, "fixture-output-1"])
+def test_fixture_dlt_to_dbt_view_to_oracle(
+    workspace, tmp_path, monkeypatch, request, append_batch_id
+):
     w = workspace
+    if append_batch_id is not None:
+        request.getfixturevalue("append_receipts")
     name = w.target("smoke", "id NUMBER PRIMARY KEY, label VARCHAR2(100)")
 
     def ingest(**kwargs):
@@ -487,6 +554,7 @@ def test_fixture_dlt_to_dbt_view_to_oracle(workspace, tmp_path, monkeypatch):
                 {
                     "publication_table": name,
                     "load_ids": loaded["load_ids"],
+                    "append_batch_id": append_batch_id,
                 }
             ),
         ],
@@ -502,12 +570,188 @@ def test_fixture_dlt_to_dbt_view_to_oracle(workspace, tmp_path, monkeypatch):
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert reporting.publish_reporting(
-        w.database,
-        manifest_path=project / "target/manifest.json",
-        run_results_path=project / "target/run_results.json",
-    ) == {name: 5}
+
+    def publish():
+        return reporting.publish_reporting(
+            w.database,
+            manifest_path=project / "target/manifest.json",
+            run_results_path=project / "target/run_results.json",
+        )
+
+    if append_batch_id:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(publish)
+            second = executor.submit(publish)
+            assert sorted([first.result()[name], second.result()[name]]) == [0, 5]
+    else:
+        assert publish() == publish() == {name: 5}
     assert w.rows(name) == [(i, f"event-{i}") for i in range(1, 6)]
+
+
+def test_inventory_batch_merge_replay_and_reseed(
+    workspace, tmp_path, monkeypatch, installed_dbt_project
+):
+    w = workspace
+    migration = (
+        PROJECT_ROOT / "oracle/migrations/005_create_inventory_current_stock.sql"
+    )
+    definitions = (
+        migration.read_text()
+        .split("CREATE TABLE reporting.rpt_inventory_current_stock (", 1)[1]
+        .split(");", 1)[0]
+    )
+    name = w.target("inventory", definitions)
+    watermark_migration = (
+        PROJECT_ROOT / "oracle/migrations/006_create_publication_watermarks.sql"
+    )
+    checkpoint_definitions = (
+        watermark_migration.read_text()
+        .split("CREATE TABLE reporting.publication_watermarks (", 1)[1]
+        .split(");", 1)[0]
+    )
+    checkpoints = w.target("watermarks", checkpoint_definitions)
+    monkeypatch.setattr(reporting, "_WATERMARK_TABLE", checkpoints)
+    project = installed_dbt_project(Path("airflow/dags/support/inventory/dbt"))
+    properties = project / "models/reporting/_reporting__models.yml"
+    properties.write_text(
+        properties.read_text().replace(
+            "materialized: incremental",
+            f"materialized: incremental\n      alias: {name}",
+        )
+    )
+    source = tmp_path / "inventory_source_data"
+    landing = tmp_path / "landing"
+    monkeypatch.setenv("INVENTORY_SOURCE_DATA_DIR", str(source))
+
+    def ingest():
+        return ingestion.run_ingest(
+            ingest_callable="support.inventory.ingest:run_ingest",
+            landing_url=str(landing),
+            pipelines_dir=tmp_path / "dlt",
+            dataset_name="inventory",
+        )["load_ids"]
+
+    def build(database, selection, *flags):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "dbt.cli.main",
+                "build",
+                "--project-dir",
+                str(project),
+                "--profiles-dir",
+                str(project),
+                "--selector",
+                "inventory_reporting",
+                "--vars",
+                json.dumps({"load_selection": {"inventory": selection}}),
+                *flags,
+            ],
+            env={
+                **os.environ,
+                "DUCKDB_PATH": str(database),
+                "DLT_LANDING_PATH": str(landing / "inventory"),
+                "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
+            },
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def publish(database=w.database, *, reset=False):
+        return reporting.publish_reporting(
+            database,
+            manifest_path=project / "target/manifest.json",
+            run_results_path=project / "target/run_results.json",
+            reset_watermarks=reset,
+        )
+
+    def stock():
+        return w.rows(
+            name,
+            "dbms_lob.substr(sku, 16), quantity_on_hand, "
+            "dbms_lob.substr(last_event_id, 16), sys_extract_utc(occurred_at)",
+        )
+
+    generate_batches(source, 1)
+    first_loads = ingest()
+    build(w.database, {"mode": "load_ids", "load_ids": first_loads})
+    with duckdb.connect(str(w.database), read_only=True) as connection:
+        [(first_stamp,)] = connection.execute(
+            f"SELECT DISTINCT _last_updated_at FROM reporting.{name}"
+        ).fetchall()
+    assert publish() == {name: 2}
+    assert publish() == {name: 0}
+    assert w.rows(checkpoints, "published_through") == [(first_stamp,)]
+    first_stock = stock()
+    assert [row[:3] for row in first_stock] == [
+        ("A", 10, "event-001"),
+        ("B", 5, "event-002"),
+    ]
+
+    generate_batches(source, 2)
+    build(w.database, {"mode": "load_ids", "load_ids": ingest()})
+    constraint = f"{name}_qty"
+    w.cursor.execute(
+        f"ALTER TABLE {name} ADD CONSTRAINT {constraint} CHECK (quantity_on_hand <> 7)"
+    )
+    with pytest.raises(oracledb.IntegrityError, match="ORA-02290"):
+        publish()
+    assert stock() == first_stock
+    assert w.rows(checkpoints, "published_through") == [(first_stamp,)]
+    w.cursor.execute(f"ALTER TABLE {name} DROP CONSTRAINT {constraint}")
+
+    generate_batches(source, 3)
+    build(w.database, {"mode": "load_ids", "load_ids": ingest()})
+    assert ingest() == []
+
+    # A later build changes D. The publisher must recover A and C from batch 2
+    # as well as D, even though only D has the newest update timestamp.
+    new_event = {
+        **json.loads((source / "batch-0002.jsonl").read_text().splitlines()[0]),
+        "sku": "D",
+        "event_id": "event-006",
+        "source_batch": 4,
+    }
+    (source / "batch-0004.jsonl").write_text(json.dumps(new_event) + "\n")
+    build(w.database, {"mode": "load_ids", "load_ids": ingest()})
+    assert publish() == {name: 3}
+    assert publish() == {name: 0}
+    with duckdb.connect(str(w.database), read_only=True) as connection:
+        [(latest_stamp,)] = connection.execute(
+            f"SELECT max(_last_updated_at) FROM reporting.{name}"
+        ).fetchall()
+    assert latest_stamp > first_stamp
+    assert w.rows(checkpoints, "published_through") == [(latest_stamp,)]
+    current = stock()
+    assert [row[:3] for row in current] == [
+        ("A", 12, "event-003"),
+        ("B", 5, "event-002"),
+        ("C", 7, "event-004"),
+        ("D", 12, "event-006"),
+    ]
+    assert current[1] == first_stock[1]
+    assert current[0][3] == datetime(2026, 11, 16, 12)
+
+    build(w.database, {"mode": "load_ids", "load_ids": first_loads})
+    assert publish() == {name: 0}
+    assert stock() == current
+
+    rebuilt = tmp_path / "rebuilt.duckdb"
+    build(rebuilt, {"mode": "all"}, "--full-refresh")
+    with duckdb.connect(str(rebuilt)) as connection:
+        connection.execute(
+            f"UPDATE reporting.{name} SET _last_updated_at = ?", [first_stamp]
+        )
+    w.cursor.execute(f"DELETE FROM {name}")
+    w.connection.commit()
+    assert publish(rebuilt) == {name: 0}
+    assert publish(rebuilt, reset=True) == {name: 4}
+    assert stock() == current
+    assert publish(rebuilt) == {name: 0}
 
 
 @pytest.mark.skipif(

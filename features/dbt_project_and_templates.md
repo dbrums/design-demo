@@ -64,7 +64,7 @@ Use the `airflow/dags/support/<project>/dbt` layout so the relative dependency o
 `error_after_hours` answers for `_dlt_loads`. The project name drives the dbt
 project, profile, and selector. The source name drives source references and
 the folder beneath `models/staging/`. Replace the example `events` table and
-`rpt_example_events` merge model with the project's real input and output grain.
+`rpt_example_events` snapshot model with the project's real input and output grain.
 The scaffold includes the root schema-naming and DuckDB column-quoting macros.
 
 Put each source's staging models, `_<source>__sources.yml`, and

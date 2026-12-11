@@ -94,7 +94,7 @@ def test_scaffold_builds_and_rejects_missing_merge_key(tmp_path):
     properties = project / "models/reporting/_reporting__models.yml"
     config = yaml.safe_load(properties.read_text(encoding="utf-8"))
     config["models"][0]["name"] = "example_events"
-    del config["models"][0]["config"]["meta"]["publish"]["unique_key"]
+    config["models"][0]["config"]["meta"]["publish"]["strategy"] = "merge"
     properties.write_text(yaml.safe_dump(config), encoding="utf-8")
     model_sql = properties.with_name("rpt_example_events.sql")
     model_sql.rename(model_sql.with_name("example_events.sql"))

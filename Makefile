@@ -40,7 +40,7 @@ SQLFLUFF_PATHS := \
 	setup-data-lake \
 	format lint lint-python lint-sql \
 	typecheck test test-unit test-dags test-publisher benchmark-publisher coverage \
-	dbt-deps dbt-parse dbt-conventions dbt-test dbt-run dbt-build dbt-format \
+	dbt-deps inventory-dbt-deps dbt-parse dbt-conventions dbt-test dbt-run dbt-build dbt-format \
 	reporting-ddl \
 	airflow-up airflow-password airflow-dags \
 	oracle-migrate \
@@ -78,7 +78,7 @@ oracle-migrate:
 	docker compose exec -T oracle sqlplus -s "/ as sysdba" \
 		< oracle/migrations/001_add_category_load_metadata.sql
 
-airflow-up: setup-airflow dbt-deps
+airflow-up: setup-airflow dbt-deps inventory-dbt-deps
 	$(AIRFLOW_ENV) $(UV) run --project $(AIRFLOW_PROJECT_DIR) \
 		$(UV_ENV_FILE) airflow standalone
 
@@ -139,6 +139,9 @@ coverage:
 
 dbt-deps:
 	$(UV) run $(UV_ENV_FILE) dbt deps --project-dir $(DBT_PROJECT_DIR)
+
+inventory-dbt-deps:
+	$(UV) run $(UV_ENV_FILE) dbt deps --project-dir airflow/dags/support/inventory/dbt
 
 dbt-parse: setup-data-lake dbt-deps
 	DUCKDB_PATH=$(DUCKDB_PATH) DLT_LANDING_PATH=$(CWE_LANDING_PATH) \

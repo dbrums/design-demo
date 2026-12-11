@@ -8,6 +8,8 @@ import duckdb
 from support.common.ingestion import run_ingest
 from support.inventory.generate import generate_batches
 
+from reporting_ddl import generate_oracle_ddl
+
 PROJECT = Path("airflow/dags/support/inventory/dbt")
 
 
@@ -104,6 +106,17 @@ def test_inventory_stock_matches_rebuild_and_rejects_conflicts(
     assert stock() == incremental
     build(None, "--full-refresh", mode="all")
     assert stock() == incremental
+    ddl = generate_oracle_ddl(
+        database,
+        table="rpt_inventory_current_stock",
+        varchar_lengths={"stock_pk": 32},
+        primary_key=("stock_pk",),
+    )
+    migration = Path(
+        "oracle/migrations/005_create_inventory_current_stock.sql"
+    ).read_text()
+    assert ddl.replace("CREATE TABLE ", "CREATE TABLE reporting.") in migration
+    assert ddl in Path("oracle/init/02-create-reporting-tables.sql").read_text()
 
     # Keep a valid new stock key in the conflicting batch to detect a partial merge.
     previous = json.loads((source / "batch-0002.jsonl").read_text().splitlines()[0])

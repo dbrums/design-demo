@@ -359,16 +359,18 @@ def test_standard_pipeline_serializes_task_arguments(dag):
     )
 
 
-def test_cwe_dag_loads_with_keyword_configuration():
+@pytest.mark.parametrize(
+    "source,selected_ids",
+    [("cwe", ["125.789"]), ("inventory", ["123.456", "125.789"])],
+)
+def test_dag_loads_with_keyword_configuration(source, selected_ids):
     from airflow.dag_processing.dagbag import DagBag
 
-    bag = DagBag(
-        dag_folder=str(PROJECT_ROOT / "airflow/dags/main/cwe/cwe_ingest.py"),
-        collect_dags=False,
-    )
-    bag.process_file(str(PROJECT_ROOT / "airflow/dags/main/cwe/cwe_ingest.py"))
+    dag_file = PROJECT_ROOT / "airflow/dags/main" / source / f"{source}_ingest.py"
+    bag = DagBag(dag_folder=str(dag_file), collect_dags=False)
+    bag.process_file(str(dag_file))
     assert bag.import_errors == {}
-    dag = bag.dags["cwe_ingest"]
+    dag = bag.dags[f"{source}_ingest"]
     assert set(dag.task_ids) == {
         "route",
         "ingest",
@@ -378,8 +380,14 @@ def test_cwe_dag_loads_with_keyword_configuration():
         "should_publish",
         "publish",
     }
-    assert dag.get_task("ingest").op_kwargs["dataset_name"] == "cwe"
+    assert dag.get_task("ingest").op_kwargs["dataset_name"] == source
     assert "pipeline_spec" not in dag.get_task("ingest").op_kwargs
+    assert dag.get_task("transform").op_kwargs["selector"] == f"{source}_reporting"
+    select = dag.get_task("select_input").python_callable
+    assert select(COMPLETED_LOAD, run_request()) == {
+        source: {"mode": "load_ids", "load_ids": selected_ids}
+    }
+    assert select({"load_ids": []}, run_request()) is None
 
 
 def test_dbt_commands_are_separate_and_preserve_build_xcom(dag):

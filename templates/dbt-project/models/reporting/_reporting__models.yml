@@ -10,8 +10,7 @@ models:
         publish:
           enabled: true
           destination: oracle
-          strategy: merge
-          unique_key: [event_pk]
+          strategy: replace
     columns:
       - name: event_pk
         data_type: varchar

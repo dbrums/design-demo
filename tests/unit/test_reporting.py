@@ -322,6 +322,15 @@ def test_publish_reporting_requires_successful_dbt_result(tmp_path: Path) -> Non
         )
 
 
+def test_publish_reporting_rejects_failed_data_tests(tmp_path):
+    manifest, results = _dbt_artifacts(tmp_path)
+    payload = json.loads(results.read_text())
+    payload["results"].append({"unique_id": "test.fixture.unique_id", "status": "fail"})
+    results.write_text(json.dumps(payload))
+    with pytest.raises(RuntimeError, match=r"dbt build did not succeed: test.fixture"):
+        reporting._published_models(manifest, results)
+
+
 def test_publish_reporting_requires_explicitly_enabled_models(tmp_path: Path) -> None:
     database_path = tmp_path / "pipeline.duckdb"
     _reporting_database(database_path)
@@ -393,6 +402,15 @@ def test_publish_empty_and_repeated_inputs(tmp_path, monkeypatch, strategy):
         ("merge", {"unique_key": ["id"], "update_columns": ["id"]}, "cannot update"),
         ("merge", {"unique_key": ["id"], "staging_table": "stage"}, "unknown settings"),
         ("append", {"unique_key": ["id"]}, "require merge"),
+        ("append", {"use_watermark": True}, "require merge"),
+        ("replace", {"append_batch_id": "batch-1"}, "requires append"),
+        ("append", {"append_batch_id": " "}, "non-blank string"),
+        ("append", {"append_batch_id": "x" * 257}, "up to 256 characters"),
+        (
+            "merge",
+            {"unique_key": ["id"], "use_watermark": "true"},
+            "must be a boolean",
+        ),
     ],
 )
 def test_invalid_publication_metadata(tmp_path, strategy, options, error):

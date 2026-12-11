@@ -1,0 +1,10 @@
+WHENEVER SQLERROR EXIT SQL.SQLCODE
+
+ALTER SESSION SET CONTAINER = FREEPDB1;
+
+CREATE TABLE reporting.publication_watermarks (
+    target_name VARCHAR2(128 CHAR) PRIMARY KEY,
+    published_through TIMESTAMP(6)
+);
+
+EXIT

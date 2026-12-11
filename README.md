@@ -288,6 +288,9 @@ docker compose exec -T oracle sqlplus -s "/ as sysdba" \
 The next successful replace publication populates the new key columns. Fresh
 volumes already create the prefixed tables and key columns.
 
+For the `inventory_ingest` DAG, see the [inventory pipeline guide](airflow/dags/support/inventory/README.md#publish-to-oracle)
+for the Oracle migration, batch replay, and full reseed.
+
 ## dbt data flow
 
 The dbt sources use `external_location` expressions that compile to Hive-aware DuckDB
@@ -405,7 +408,11 @@ that each Oracle table and its columns already exist, then publishes all selecte
 models in one Oracle transaction. Unmarked relations are not published. Readable
 dbt tables/views are supported; the publisher never executes DDL.
 
-Each model chooses `strategy: replace`, `append`, or `merge`. CWE keeps `replace`.
+Default to a full reporting build and `strategy: replace` when changes can affect
+many rows. Use watermarked `merge` for incremental current-state models and append
+with output-batch receipts for immutable batches. See the
+[workflow and recovery guide](docs/operations/pipeline-recovery.md#choose-a-reporting-workflow).
+
 Merge uses direct batched `MERGE` without staging tables, requires a scalar
 `unique_key`, and rejects duplicate/null incoming keys. Deployment must provide an
 enabled/validated Oracle primary/unique constraint, target-compatible model values,
@@ -421,13 +428,19 @@ publish:
   update_columns: [name, status] # omit to update all non-key columns; [] inserts only
 ```
 
-Absent source keys are not deleted. Deploy suitable key types/indexes yourself;
-the generic DDL generator's CLOB IDs are not valid merge keys. Append inserts the
-supplied relation, so expose only the intended batch in dbt, not the full accumulated
-incremental table. Disable automatic append publication retries unless the project
-has a tested deduplication/reconciliation procedure. Mixed publications containing
-plain append have the same retry limitation. See the
+Absent source keys are not deleted by merge. Deploy suitable key types and indexes.
+For append, expose only the intended batch in dbt. Set `append_batch_id` to a stable
+ID for that output batch, and reuse it on replay. Oracle records the receipt in the
+same transaction as the inserts. Disable automatic retries for plain append unless
+the project has a tested recovery procedure. See the
 [publisher guide](docs/plans/shared-publisher.md) for configuration, DDL, and examples.
+
+Merge models can opt into `meta.publish.use_watermark: true`. Declare a non-null
+UTC `_last_updated_at` column of DuckDB type `timestamp` and increase its value
+on each writing build. Oracle stores the last successfully published timestamp per
+target in `reporting.publication_watermarks` and advances it with the merge in one
+transaction. The column stays internal to DuckDB. See the
+[inventory publication guide](airflow/dags/support/inventory/README.md#publish-to-oracle).
 
 `ORACLE_REPORTING_BATCH_ROWS` bounds fetched/bound row batches, not bytes or total
 transaction size. The returned per-model count means input rows processed, not final
@@ -449,9 +462,10 @@ artifacts used by publication. Retrying `publish` alone is permitted only while 
 transform's database output is unchanged. After any later write, including a failed
 transform, publish-only replay is unsupported. This restriction is enforced through
 the [recovery runbook](docs/operations/pipeline-recovery.md), without a generation
-guard. After exhausted publication retries, hold later writes until that publication
-is recovered or explicitly abandoned. Stateful transforms require their own tested
-recovery procedure before transform and publication can be rerun together.
+guard. A newer validated snapshot or watermarked merge can publish after retries
+are exhausted. Recover a missed append batch separately from retained input.
+Stateful transforms require their own tested recovery procedure before transform
+and publication can be rerun together.
 
 The [shared publisher guide](docs/plans/shared-publisher.md) documents the implemented
 strategies, retry guidance, and local narrow/wide benchmark results. Use

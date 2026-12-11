@@ -5,9 +5,17 @@ input. Each pipeline keeps an ordinary dlt ingest script, dbt project, and DAG; 
 author documents the retry/replay behavior appropriate to its sources and models.
 These are operational policies, not a common-code enforcement framework.
 
-The publisher supports replace, append, and direct batched merge in one transaction.
-See the [publisher guide](../plans/shared-publisher.md) for configuration and key/DDL
-requirements. Their retry semantics differ; plain append is not idempotent.
+## Choose a reporting workflow
+
+| Workflow | Normal publication | Recovery |
+| --- | --- | --- |
+| Full build and `replace` | Rebuild from complete upstream state and replace the Oracle target in one transaction. This is the default when a source change can affect many output rows. | Retry the same validated snapshot while its DuckDB output is current, or publish a newer complete rebuild. A rebuild can incorporate late data and remove rows absent from the report. |
+| Incremental build and watermarked `merge` | dbt recomputes affected rows and stamps actual changes with `_last_updated_at`. Oracle merges rows after its last committed checkpoint. | A later successful publication catches outstanding rows after an Oracle failure. Replay landed input if dbt missed it. Business ordering decides whether late events change current state. Use an explicit delete mechanism or full replacement for hard deletes. |
+| Reproducible output batch and `append` | dbt exposes just the batch to insert and supplies a stable output batch ID. Oracle commits the insert and its receipt together. | Replay the failed batch with the same ID. A committed receipt makes a retry skip the insert, including after a lost commit acknowledgement. Late data can produce a new output batch. |
+
+Ingestion can be incremental in all three workflows. Full reporting builds still
+need complete upstream state, even when the last landed load contains only deltas.
+See the [publisher guide](../plans/shared-publisher.md) for configuration and DDL.
 
 Sections 1-4 of the [review follow-up plan](../plans/pipeline-review-follow-up.md) are
 implemented: partition-date selection fixes, required normal-run freshness separate
@@ -52,10 +60,11 @@ between retained dbt artifacts and live DuckDB contents. If unchanged input cann
 established, do not run publish alone.
 
 During automatic retries, keep later runs, backfills, and manual writers from changing
-the database. After all retries are exhausted, a failed DAG run no longer blocks new
-runs. Pause the pipeline before another run writes if the failed publication must
-remain recoverable. Pausing stops future scheduling; it does not cancel work already
-running, so check active tasks and writers as well.
+the database. After retries are exhausted, a later validated full snapshot or a
+watermarked merge can publish. A later watermarked merge includes outstanding changes
+already present in DuckDB. Recover a missed append batch separately from retained
+input. Pause the pipeline if recovery depends on preserving the current DuckDB
+contents. Check active tasks and writers before maintenance.
 
 An Airflow pool, when provisioned, prevents simultaneous tasks; it does not reserve
 DuckDB for a run between tasks. `max_active_runs=1` also does not cover manual writers
@@ -66,7 +75,8 @@ or independently configured backfills. Operators must coordinate those activitie
 1. Check the failing task's logs, selected artifact directory, and the last successful
    transform. Check actual execution order, including failed attempts and manual work;
    do not infer database contents from a DAG's logical date.
-2. Hold later writes while deciding whether to recover or abandon this publication.
+2. Hold later writes if recovery depends on the current DuckDB contents. For a
+   watermarked model, a later successful build can publish the outstanding changes.
 3. Establish whether input is unchanged. If it is, repair the target/configuration issue
    and retry publish using the existing artifact path. Confirm the publication strategy
    is retry-safe, including an uncertain prior commit outcome.
@@ -88,6 +98,12 @@ or independently configured backfills. Operators must coordinate those activitie
 - Preserve the dlt working directory across retries. Inspect/resume pending packages;
   do not delete working state to make an error disappear. Escalate terminal data errors
   rather than repeatedly retrying them unchanged.
+- Build only from completed loads. If a dbt build failed after ingestion completed,
+  replay the retained load IDs and rerun the required tests. A subsequent run covers
+  the missed input when its selection includes it or it rebuilds from complete state.
+- Distinguish a late event inside a selected file from a file that appears behind the
+  extraction cursor. Apply the model's business ordering to late events. Discover or
+  explicitly backfill files the cursor skipped, then replay their completed load IDs.
 - Clearing ingest can perform another source extraction. Append-only landing may then
   contain the same business observations in different completed loads. Source fetching
   and replaying historical landing are distinct actions.
@@ -149,6 +165,9 @@ the configured DuckDB or automatically add `--full-refresh`.
 - Selections are keyed by dbt source name. Normal runs replace only the builder's
   `ingest_source` entry; other configured selections remain intact. Replay overrides
   the supplied source entries, preserving unspecified configured entries.
+- For multi-source builds, retain the exact source selections and resource object
+  keys needed to reproduce the output. Use that provenance to recover the dbt build.
+  Publication checkpoints and receipts track reporting targets and output batches.
 - `{mode: lookback, days: N}` selects package dates from the dbt invocation's UTC date minus
   N days through today, inclusive. `days=0` selects today. A later retry can move
   the window; use fixed date ranges/load IDs for reproducible recovery.
@@ -177,12 +196,16 @@ Keep all selected model writes in one transaction by default; batching does not
 mean committing each batch. Commit once after success and roll back pre-commit
 failures. Use suitable keys and indexes, and unique, non-null incoming keys.
 
-Reapplying unchanged deterministic input can converge on the same table data, but
-an old batch can overwrite newer values. Coordinate ordering and assess target
-triggers/side effects in the project's runbook. Missing source keys will not imply
-deletion. Staging would be a later measured performance optimization, not a current
-schema or recovery prerequisite. A commit error still has an uncertain outcome;
-neither a failed Airflow task nor a later rollback proves the commit did not happen.
+Reapplying a plain merge with older values can overwrite newer values. Coordinate
+ordering and assess target triggers in the project's runbook. With `use_watermark`,
+the next successful publication sends outstanding current-state rows, including
+after an uncertain prior commit. Serialize DuckDB writers and reseed explicitly
+when restoring an older database or an empty target. Missing source keys leave
+existing Oracle rows in place.
+
+For retry-safe append, use `meta.publish.append_batch_id`. Rebuild the same logical
+output batch with the same ID when replaying. Publish each batch separately when
+replaying multiple batches. A new ID is for a new, nonoverlapping output batch.
 
 Plain append inserts exactly the supplied rows; it does not discover deltas or
 deduplicate retries. A project publishing an accumulated incremental table must first

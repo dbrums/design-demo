@@ -21,10 +21,10 @@ provides small orchestration helpers and a shared publisher. Do not introduce a
 pipeline framework, custom dlt subclasses, generic selection resolver, capability
 matrix, retry state machine, or new restrictions on dbt materializations.
 
-Append-only landing, transform retry/replay procedures, and coordination of DuckDB
-writers are authoring/operational policies. Publish-only replay continues to use the
-[recovery runbook](../operations/pipeline-recovery.md); no generation guard,
-publication package, control table, or run receipt is planned.
+Append-only landing, transform replay, and coordination of DuckDB writers follow the
+[recovery runbook](../operations/pipeline-recovery.md). Oracle stores model-level
+watermarks and append-batch receipts for opted-in publications. Airflow retains
+execution history and dbt artifacts.
 
 This work extends the existing Oracle implementation. Do not introduce a warehouse
 adapter hierarchy before there is a second concrete warehouse requirement.
@@ -74,8 +74,8 @@ structure. Use ordinary functions for the three strategies, not a plugin registr
 
 - Share the bounded source reader and Oracle insert/bind code between strategies.
 - `replace` still uses transactional `DELETE`, not runtime `TRUNCATE` or table swaps.
-- `append` performs inserts only. Duplicate-key errors fail the transaction; do not
-  silently skip records or claim append is idempotent.
+- `append` inserts the supplied batch. Data-table constraint errors fail the
+  transaction. An existing batch receipt skips that target's insert.
 - Preserve empty-input behavior explicitly: replace empties the selected table;
   append and merge make no target changes. Pipelines use dbt tests if empty output
   should instead prevent publication.
@@ -83,14 +83,16 @@ structure. Use ordinary functions for the three strategies, not a plugin registr
 The supplied relation is the publication input, not an instruction to discover a
 delta. An incremental dbt table often contains all accumulated rows. For append,
 the project must expose just the intended batch in a publication model, using its
-own SQL/vars/state. Do not add watermarks, arbitrary SQL filters, or source-history
-discovery to the publisher.
+own SQL, variables, and upstream state. For merge, `use_watermark: true` restricts
+the read to rows with `_last_updated_at` after Oracle's checkpoint. The publisher
+advances the checkpoint with the data and leaves source-history selection to dbt.
 
 For example, an append publication view can expose a single project-owned batch:
 
 ```sql
 {{ config(materialized='view', meta={'publish': {
-    'enabled': true, 'destination': 'oracle', 'strategy': 'append'
+    'enabled': true, 'destination': 'oracle', 'strategy': 'append',
+    'append_batch_id': var('publication_batch_id')
 }}) }}
 
 select event_id, occurred_at, payload
@@ -98,8 +100,24 @@ from {{ ref('event_history') }}
 where source_load_id = '{{ var("publication_load_id") }}'
 ```
 
-Apply the project's SQL escaping/selection conventions to real variables. Keep the
-view's dependencies and selected files unchanged through publication and retries.
+Apply the project's SQL escaping and selection conventions. Supply the same stable
+`publication_batch_id` and original input selection when rebuilding the batch. The
+ID must be a non-blank string of at most 256 characters, unique per target for
+each logical output batch. One source file is a suitable ID only when it maps to
+one reproducible output batch. Record exact input selections for multi-source
+replay, and rebuild each original output batch separately to avoid overlaps.
+
+Fresh Oracle volumes provision `reporting.publication_append_receipts`. For an
+existing local volume, run the migration once from the repository root.
+
+```bash
+docker compose exec -T oracle sqlplus -s "/ as sysdba" \
+  < oracle/migrations/007_create_publication_append_receipts.sql
+```
+
+The unique key on `(target_name, batch_id)` serializes concurrent publications of
+the same batch. The receipt and inserts commit together, including for an empty
+batch. An already committed receipt returns zero input rows for that target.
 
 ## 3. Direct batched Oracle merge
 
@@ -231,6 +249,8 @@ Retry policy remains in the DAG/runbook, not in a new publisher policy engine:
 - Replace can reapply unchanged input to restore the same table data.
 - Deterministic merge can reapply unchanged input under the target's key constraints;
   triggers or other side effects require project-specific assessment.
+- Receipt-backed append can retry the same reproducible output batch after an
+  uncertain commit. A receipt for another batch has no effect on it.
 - Plain append can duplicate rows after a successful commit whose acknowledgment
   was lost. A uniqueness violation is not automatically a successful retry. Until
   a concrete pipeline supplies a tested deduplication/recovery procedure, disable
@@ -261,8 +281,9 @@ Snapshots/SCD2 can feed publication through normal dbt model references.
 
 Use Oracle integration tests with deployed key constraints, CLOB payloads,
 and rollback across multiple tables. Test repeated replace/merge with unchanged input,
-and demonstrate append duplication when replayed after a simulated lost commit
-acknowledgment. Do not describe a commit error as proof that nothing was committed.
+and verify both plain append duplication and receipt-backed append deduplication
+after a simulated lost commit acknowledgment. A failed append rolls back its
+receipt along with its data.
 No new strategy ships based only on mocked Oracle SQL tests. A fixture-based dlt ->
 dbt view -> Oracle smoke test uses native dbt artifacts. Tests also cover all-null
 batches followed by long Unicode/decimal/date/timestamp/binary values. Zero batch

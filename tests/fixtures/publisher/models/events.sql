@@ -1,11 +1,10 @@
-{{ config(
-    materialized='view',
-    alias=var('publication_table'),
-    meta={'publish': {
-        'enabled': true, 'destination': 'oracle', 'strategy': 'merge',
-        'unique_key': ['id']
-    }}
-) }}
+{% set batch_id = var('append_batch_id', none) %}
+{% if batch_id is none %}
+    {% set publish = {'enabled': true, 'destination': 'oracle', 'strategy': 'merge', 'unique_key': ['id']} %}
+{% else %}
+    {% set publish = {'enabled': true, 'destination': 'oracle', 'strategy': 'append', 'append_batch_id': batch_id} %}
+{% endif %}
+{{ config(materialized='view', alias=var('publication_table'), meta={'publish': publish}) }}
 
 select
     cast(id as integer) as id,

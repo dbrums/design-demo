@@ -20,11 +20,33 @@ def check_oracle_publication(model):
     if strategy not in ("replace", "append", "merge"):
         fail("meta.publish.strategy must be replace, append, or merge")
 
+    if "append_batch_id" in publish:
+        batch_id = publish["append_batch_id"]
+        if strategy != "append":
+            fail("meta.publish.append_batch_id requires the append strategy")
+        if not isinstance(batch_id, str) or not batch_id.strip() or len(batch_id) > 256:
+            fail(
+                "meta.publish.append_batch_id must be a non-blank string "
+                "up to 256 characters"
+            )
+
     columns = model.columns
     if not columns or any(not column.data_type for column in columns.values()):
         fail("Oracle publication requires declared columns with data_type")
     if model.language == "sql" and (not model.contract or not model.contract.enforced):
         fail("SQL models published to Oracle require contract.enforced: true")
+
+    use_watermark = publish.get("use_watermark", False)
+    if not isinstance(use_watermark, bool):
+        fail("meta.publish.use_watermark must be a boolean")
+    if use_watermark:
+        if strategy != "merge":
+            fail("Watermarked publication requires the merge strategy")
+        watermark = columns.get("_last_updated_at")
+        if watermark is None or watermark.data_type.strip().lower() != "timestamp":
+            fail(
+                "Watermarked publication requires _last_updated_at with type timestamp"
+            )
 
     if strategy == "merge":
         keys = publish.get("unique_key")

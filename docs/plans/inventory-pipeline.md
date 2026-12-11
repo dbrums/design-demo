@@ -57,16 +57,21 @@ for the merge, stock tie-breaker, and rebuild command.
 
 ## Phase 4. Publish to Oracle and test recovery
 
-- Publish authoritative current values for the keys touched by the selected batch.
+- Publish current stock rows newer than Oracle's last successful checkpoint.
   Use an enforced contract and `meta.publish.strategy: merge` with `stock_pk` as
-  the merge key. Deploy a matching Oracle primary key through reviewed DDL.
+  the merge key. Deploy the Oracle primary key and checkpoint table through
+  reviewed DDL.
 - Extend the existing DDL generator where the actual target exposes gaps,
   including explicit lengths for bounded text keys.
 - Wire the project into the shared Airflow pipeline. Document same-batch
   publication retries, rebuilds from retained loads, and explicit Oracle reseeding.
 
 **Review checkpoint** — An isolated Oracle test verifies inserts, updates,
-unchanged keys, replay, and a late event. A no-new-data run skips publication.
+unchanged keys, late events, recovery across batches, replay, and reseeding.
+A no-new-data run skips publication.
+
+See the [inventory publication and recovery guide](../../airflow/dags/support/inventory/README.md#publish-to-oracle)
+for deployment DDL, the Airflow DAG, same-batch retries, and a full reseed.
 
 ## Phase 5. Evaluate generated tests and refine the template
 
