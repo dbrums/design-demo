@@ -1,9 +1,24 @@
 version: 2
 
 models:
-  - name: stg_example_events
-    description: "Example events from the selected completed loads."
+  - name: stg_inventory_events
+    description: "Latest selected stock observation per warehouse and SKU."
     columns:
-      - name: event_pk
+      - name: stock_pk
         data_type: varchar
         data_tests: [not_null, unique]
+      - name: last_event_id
+        data_type: varchar
+        data_tests: [not_null, unique]
+      - name: warehouse_id
+        data_type: varchar
+        data_tests: [not_null]
+      - name: sku
+        data_type: varchar
+        data_tests: [not_null]
+      - name: quantity_on_hand
+        data_type: bigint
+        data_tests: [not_null]
+      - name: occurred_at
+        data_type: timestamp with time zone
+        data_tests: [not_null]

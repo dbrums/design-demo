@@ -1,13 +1,13 @@
-name: "inventory"
+name: inventory
 version: "1.0.0"
 config-version: 2
-profile: "inventory"
+profile: inventory
 
 clean-targets: ["target", "dbt_packages"]
 
 vars:
   load_selection:
-    "inventory": {mode: latest}
+    "inventory": { mode: latest }
   cyber_dbt:
     landing_path_env_vars:
       "inventory": DLT_LANDING_PATH
@@ -17,7 +17,7 @@ models:
     selected_loads:
       +enabled: true
       +tags: ["inventory_reporting"]
-  "inventory":
+  inventory:
     +tags: ["inventory_reporting"]
     staging:
       +schema: staging

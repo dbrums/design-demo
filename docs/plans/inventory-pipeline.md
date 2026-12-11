@@ -41,19 +41,19 @@ for the generator, ingestion, and completed-load selection commands.
 
 ## Phase 3. Prove incremental behavior in DuckDB
 
-- Use `cyber_dbt` to stage records from selected completed loads. Keep
-  incremental event history by `event_id` and reject conflicting payloads for the
-  same event ID.
-- Maintain one row of current stock per `(warehouse_id, sku)` and derive a
-  single `stock_pk` from that pair for incremental updates. Pick the newest
-  event from accumulated history for each touched key using `occurred_at`
-  and a stable tie-breaker.
+- Use `cyber_dbt` to stage records from selected completed loads. Deduplicate
+  observations per `(warehouse_id, sku)` using `occurred_at` and event ID.
+- Incrementally merge staged rows by `stock_pk`. Compare staged and stored
+  observations to keep only the newest row per key in DuckDB.
 - Run Codegen against built DuckDB relations for a first draft of the publishable
   model's YAML. Review the contract before publishing.
 
 **Review checkpoint** — Batch 1 sets A to 10 and B to 5. Batch 2 sets A to 12 and
 adds C at 7. Batch 3 delivers an older value for A and a duplicate event. The
 final state is A=12, B=5, C=7, with the same result after a full rebuild.
+
+See the [inventory modeling workflow](../../airflow/dags/support/inventory/README.md#current-stock)
+for the merge, stock tie-breaker, and rebuild command.
 
 ## Phase 4. Publish to Oracle and test recovery
 

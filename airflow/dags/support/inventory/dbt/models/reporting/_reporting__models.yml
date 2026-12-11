@@ -1,15 +1,44 @@
 version: 2
 
 models:
-  - name: rpt_example_events
-    description: "Scaffold report used to verify the inventory dbt project."
+  - name: rpt_inventory_current_stock
+    description: "Latest stock observation for each warehouse and SKU."
     config:
+      materialized: incremental
+      incremental_strategy: merge
+      unique_key: stock_pk
+      merge_update_condition: >-
+        case
+          when DBT_INTERNAL_SOURCE.last_event_id = DBT_INTERNAL_DEST.last_event_id
+            and row(DBT_INTERNAL_SOURCE.quantity_on_hand, DBT_INTERNAL_SOURCE.occurred_at)
+            is distinct from row(DBT_INTERNAL_DEST.quantity_on_hand, DBT_INTERNAL_DEST.occurred_at)
+            then error('Conflicting inventory payload for event ID ' || DBT_INTERNAL_SOURCE.last_event_id)
+          else row(DBT_INTERNAL_SOURCE.occurred_at, DBT_INTERNAL_SOURCE.last_event_id)
+            > row(DBT_INTERNAL_DEST.occurred_at, DBT_INTERNAL_DEST.last_event_id)
+        end
+      on_schema_change: fail
       contract:
         enforced: true
       meta:
         publish:
           enabled: false
     columns:
-      - name: event_pk
+      - name: stock_pk
         data_type: varchar
         data_tests: [not_null, unique]
+        description: "Stable identifier derived from the warehouse and SKU pair."
+      - name: warehouse_id
+        data_type: varchar
+        description: "Warehouse that holds the stock."
+      - name: sku
+        data_type: varchar
+        description: "Stock keeping unit within the warehouse."
+      - name: quantity_on_hand
+        data_type: bigint
+        description: "Absolute quantity in the winning stock observation."
+      - name: occurred_at
+        data_type: timestamp with time zone
+        description: "Event time of the winning observation."
+      - name: last_event_id
+        data_type: varchar
+        description: "Source event ID of the winning stock observation."
