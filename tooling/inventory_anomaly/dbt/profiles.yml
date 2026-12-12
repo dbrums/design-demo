@@ -1,0 +1,10 @@
+inventory_anomaly_pilot:
+  target: pilot
+  outputs:
+    pilot:
+      type: duckdb
+      path: "{{ env_var('INVENTORY_PILOT_DATABASE') }}"
+      schema: main
+      threads: 1
+      settings:
+        TimeZone: UTC

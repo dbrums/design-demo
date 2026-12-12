@@ -91,9 +91,17 @@ for the CWE and inventory comparison.
 
 ## Phase 6. Pilot anomaly detection
 
-Generate a longer history of completed batches with a planted volume anomaly.
+Generate a longer history of completed batches and omit one warehouse from the
+final batch to simulate a drop in event volume.
 Pilot a warning-only Elementary check on the pinned DuckDB stack. Keep retries
 and replays out of its historical baseline.
 
 **Review checkpoint** — Verify that Elementary flags the planted anomaly and
 that replay does not change the baseline. Decide whether to keep the dependency.
+
+The [inventory volume pilot](../../airflow/dags/support/inventory/README.md#elementary-volume-anomaly-pilot)
+flagged the 55-event batch with a missing warehouse. The training counts and
+warning threshold stayed the same after a repeat build, redelivery of a
+completed batch, and a reporting replay of five completed loads.
+Keep Elementary pinned in the opt-in pilot while evaluating real arrival
+history for a scheduled check.

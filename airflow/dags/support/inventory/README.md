@@ -261,3 +261,42 @@ injected duplicate warehouse and SKU with a different `stock_pk`. The native
 test keeps the check available without the package in the project. The existing
 regression compares exact reporting rows between incremental and full builds, so
 this phase needed no additional relation comparison tooling. [dbt_utils composite uniqueness](https://github.com/dbt-labs/dbt-utils#unique_combination_of_columns-source), [dbt-audit-helper](https://github.com/dbt-labs/dbt-audit-helper)
+
+## Elementary volume anomaly pilot
+
+Run from the repository root with the locked dbt and DuckDB environment.
+
+```bash
+uv run --locked python tooling/inventory_anomaly/run.py
+```
+
+The pilot creates 21 daily batches in the dlt landing layout with a fixed UTC
+evaluation time. It writes the synthetic landing files, a separate DuckDB
+database, and both dbt runs' artifacts under a fresh
+`data_lake/inventory-anomaly/pilot-*` directory. The command prints that path.
+
+The monitor counts each event ID on the UTC day it first appeared in a completed
+load. It uses the dlt completion marker's `inserted_at`, so an old observation
+that lands for the first time counts on its landing day. A package with a
+nonzero status contributes zero events. Redelivery of an existing event ID and
+reporting replays that read the same landing files leave the counts unchanged.
+The monitor needs the first successful copy of each redelivered event. If that
+copy is purged, a later copy can be counted on a newer day.
+
+Normal batches contain 90–110 events across two warehouses. The final batch
+omits one warehouse, dropping volume to 55 events. Elementary warned at a lower
+bound of 79.4 events based on 13 training buckets averaging 100.5. Both pilot
+builds completed successfully with the same warning. The second build repeats
+the check after redelivering an older batch under a new completed load ID in the
+training window. Elementary stores measurements from each run. The runner
+verifies that the values for each day and the warning threshold stay the same.
+A separate inventory build and replay of the last five completed loads also
+left all 21 daily counts and the warning threshold unchanged. See
+`initial/run_results.json`, `rerun/run_results.json`, and
+`main_dbt_test__audit.inventory_completed_event_volume` in the pilot database.
+
+Elementary 0.26.1 stays pinned in the opt-in pilot dbt project. The inventory DAG
+and Oracle publisher have no Elementary dependency. Evaluate the window and
+threshold on real arrival history before deploying a scheduled monitor.
+[Elementary package](https://hub.getdbt.com/elementary-data/elementary/0.26.1/),
+[Volume anomaly test](https://docs.elementary-data.com/data-tests/anomaly-detection-tests/volume-anomalies)
