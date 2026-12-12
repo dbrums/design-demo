@@ -18,6 +18,33 @@ def test_inventory_generator_preserves_existing_batches(tmp_path):
     assert first.read_text(encoding="utf-8") == "changed\n"
 
 
+def test_inventory_generator_scales_batches_and_preserves_arrival_patterns(tmp_path):
+    [first] = generate_batches(tmp_path, 1, extra_rows=100)
+    original = first.read_bytes()
+    paths = generate_batches(tmp_path, 3, extra_rows=100)
+    assert first.read_bytes() == original
+    batches = [
+        [json.loads(line) for line in path.read_text().splitlines()] for path in paths
+    ]
+    assert [len(batch) for batch in batches] == [102, 102, 102]
+    initial, updates, arrivals = [batch[2:] for batch in batches]
+    assert len({event["warehouse_id"] for event in initial}) == 24
+    assert (
+        len({event["warehouse_id"] for event in initial if event["sku"] == "sku-1"})
+        == 24
+    )
+    assert any(event["quantity_on_hand"] == 0 for event in initial)
+
+    previous = {event["event_id"]: event for event in updates}
+    duplicate = next(event for event in arrivals if event["event_id"] in previous)
+    assert {**duplicate, "source_batch": 2} == previous[duplicate["event_id"]]
+    late = next(event for event in arrivals if event["event_id"] == "profile-3-31")
+    assert late["occurred_at"] < previous["profile-2-31"]["occurred_at"]
+
+    with pytest.raises(ValueError, match="different contents"):
+        generate_batches(tmp_path, 1, extra_rows=101)
+
+
 def test_inventory_lands_new_batches_and_keeps_late_and_duplicate_events(
     tmp_path, monkeypatch
 ):

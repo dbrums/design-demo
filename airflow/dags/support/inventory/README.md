@@ -49,7 +49,23 @@ loaded batch filename before running the new reader.
 
 The filename cursor skips files that arrive with names at or below the last
 loaded filename. Recover those files through an explicit backfill onto landing,
-then replay their completed load IDs in dbt.
+then include the completed loads in an [inventory replay](#load-selection-and-replay).
+
+## Load selection and replay
+
+| Workflow | Supported selection |
+| --- | --- |
+| Normal Airflow run | Build with every completed load returned by the current ingest. |
+| Manual replay | Use `mode: load_ids` and include **every completed load from the first load being replayed through the most recent completed load**, inclusive. |
+| Full rebuild | Use `mode: all` with `--full-refresh` against all retained completed loads. |
+
+For example, if batch 2 needs recovery and batch 3 has already landed, replay
+batches 2 and 3 together. Staging can then pick the latest observation for each
+affected stock key across the whole range. Identify the first load from the
+original ingest receipt or Airflow XCom, and use the completed landing markers
+to enumerate the range. Fix the upper end at the most recent completed load
+when preparing the replay. The direct dbt default of `latest` selects only one
+load and is for inspecting the newest input against existing DuckDB state.
 
 ## Current stock
 
@@ -121,13 +137,14 @@ zero rows. Batch 3 changes no stock rows.
 Retry the `publish` task while its DuckDB output is still current. A retry after
 an uncertain Oracle commit reads the checkpoint and sends any outstanding rows.
 If a later build succeeds and publishes, it picks up outstanding rows from the
-failed publication too. To retry after a later run skipped the build because
-there was no new input, use the original load IDs from the ingest XCom and opt in
-to publication on a manual replay.
+failed publication too. When recovery requires rerunning the build, select the
+complete [replay range](#load-selection-and-replay) and opt in to publication.
+Replace `LOAD_ID_2` and `LOAD_ID_3` with the completed load IDs for the example
+range. Include all intervening IDs for a longer range.
 
 ```bash
 airflow dags trigger inventory_ingest --conf \
-  '{"run_mode":"replay","load_selection":{"inventory":{"mode":"load_ids","load_ids":["123.456"]}},"publish":true}'
+  '{"run_mode":"replay","load_selection":{"inventory":{"mode":"load_ids","load_ids":["LOAD_ID_2","LOAD_ID_3"]}},"publish":true}'
 ```
 
 If DuckDB state was lost or is suspect, pause the DAG and rebuild in a separate
@@ -160,3 +177,87 @@ verified rebuild to its database path while writes are paused.
 
 See the [pipeline recovery runbook](../../../../docs/operations/pipeline-recovery.md)
 and the [inventory pipeline plan](../../../../docs/plans/inventory-pipeline.md).
+
+## Generate profiling reports
+
+From the repository root, run the profiler after the inventory dbt build.
+The script opens DuckDB read-only and writes two HTML reports under
+`data_lake/profiling/inventory`. `landed-events.html` covers completed loads and
+`current-stock.html` covers the reporting table.
+
+```bash
+uv run --locked --script tooling/profile_inventory.py
+```
+
+The script has its own locked environment because `fg-data-profiling` requires
+pandas 2 or earlier and the pipeline uses pandas 3. For the scaled fixtures in
+the Testgen example below, point the profiler at that database and landing path.
+
+```bash
+uv run --locked --script tooling/profile_inventory.py \
+  --database inventory_source_data_extra/inventory_extra.duckdb \
+  --landing-path inventory_source_data_extra/landing/inventory \
+  --output-dir data_lake/profiling/inventory-extra
+```
+
+## Testgen review
+
+Use `--extra-rows` to add deterministic profiling data while preserving the
+three small recovery cases. Each larger batch contains the two original rows
+plus the requested extra rows. The extra data includes shared SKUs across
+warehouses, zero and repeated quantities, new keys, later updates, late
+observations, and duplicate event IDs with identical business values.
+
+Keep the larger fixtures in separate source and landing directories so the
+existing batch files and dlt cursor stay intact. Generate and ingest all three
+files, build once from the completed loads, then profile the resulting stock table.
+
+```bash
+profile_dir=inventory_source_data_extra
+export PYTHONPATH="$PWD/airflow/dags${PYTHONPATH:+:$PYTHONPATH}"
+export INVENTORY_SOURCE_DATA_DIR="$profile_dir/source"
+export DUCKDB_PATH="$profile_dir/inventory_extra.duckdb"
+export DLT_LANDING_PATH="$profile_dir/landing/inventory"
+inventory_project=airflow/dags/support/inventory/dbt
+uv run dbt deps --project-dir "$inventory_project"
+
+uv run python -m support.inventory.generate --source-dir "$INVENTORY_SOURCE_DATA_DIR" \
+  --through-batch 3 --extra-rows 2000
+uv run python -m support.inventory.ingest \
+  --landing-url "$profile_dir/landing" --pipelines-dir "$profile_dir/dlt"
+uv run dbt build --project-dir "$inventory_project" --profiles-dir "$inventory_project" \
+  --selector inventory_reporting --vars '{"load_selection":{"inventory":{"mode":"all"}}}'
+uv run dbt compile --quiet --project-dir "$inventory_project" --profiles-dir "$inventory_project" \
+  --inline "{{ testgen.get_test_suggestions(ref('rpt_inventory_current_stock'), tests=['uniqueness', 'accepted_values', 'range', 'string_length']) }}"
+```
+
+With 2,000 extra rows per batch, the report contained 2,503 stock rows across
+25 warehouses and 108 SKUs. Testgen dropped the accidental
+uniqueness suggestions for SKU, quantity, and event time. It still identified
+the stock and event IDs and suggested warehouse/SKU uniqueness when asked to
+check combinations of those two fields. Its suggested quantity range of
+`0–250` comes from the generator's bounds. The accepted update timestamps and
+natural identifier lengths also remain fixture-specific.
+
+### Initial review
+
+Profiled `stg_inventory_events` and `rpt_inventory_current_stock` after each of
+the three fixture batches using a scratch DuckDB database. A fourth scratch batch
+added SKUs A and B in a second warehouse with repeated quantities and event times.
+The report had two, three, three, and five rows after the respective builds.
+The scratch dbt project used [Testgen 1.0.3](https://hub.getdbt.com/kgmcquate/testgen/1.0.3/).
+
+| Suggestion | Decision |
+| --- | --- |
+| Unique, non-null `stock_pk` and `last_event_id` | Keep the existing staging tests and reporting stock-key tests. Require a non-null, unique winning event ID in the report because one event describes one stock observation. |
+| Non-null reporting fields | Require identifiers, quantity, and timestamps based on what each stock row represents. Several required fields were constant in small samples. |
+| Unique `(warehouse_id, sku)` | Enforce one reporting row per warehouse and SKU with a singular dbt test. `dbt_utils.unique_combination_of_columns` provides the same check. Keep `stock_pk` as the dbt and Oracle merge key. |
+| Unique SKU, quantity, event time, or warehouse | Reject. The multi-warehouse batch repeats SKUs, quantities, and event times. The single-row staging result for batch 3 also makes warehouse look unique. |
+| Accepted values and observed ranges or widths | Reject fixture-specific lists and thresholds. The report's proposed quantity range changes from `5–10` to `5–12`. The observed lengths for SKU and event ID come from fixture labels. Stock-key width comes from the hash expression and Oracle DDL. |
+| Recency | Keep the existing completed-load freshness check. Testgen's recency inference failed on the first report because rows shared one update timestamp and the macro got a null interval standard deviation. Unchanged stock and historical replay can legitimately have old row timestamps. |
+
+The native test and `dbt_utils` 1.4.2 passed the valid data and both flagged an
+injected duplicate warehouse and SKU with a different `stock_pk`. The native
+test keeps the check available without the package in the project. The existing
+regression compares exact reporting rows between incremental and full builds, so
+this phase needed no additional relation comparison tooling. [dbt_utils composite uniqueness](https://github.com/dbt-labs/dbt-utils#unique_combination_of_columns-source), [dbt-audit-helper](https://github.com/dbt-labs/dbt-audit-helper)

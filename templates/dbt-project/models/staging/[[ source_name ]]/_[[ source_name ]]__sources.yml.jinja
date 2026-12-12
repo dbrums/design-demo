@@ -32,5 +32,5 @@ sources:
               '{{ env_var("DLT_LANDING_PATH") }}/_dlt_loads/*.jsonl*',
               union_by_name=true
             )
-      - name: events
-        description: "Events landed by dlt for this project."
+      - name: "[[ resource_name ]]"
+        description: "Records from the [[ resource_name ]] resource landed by dlt."

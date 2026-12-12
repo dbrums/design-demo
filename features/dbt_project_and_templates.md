@@ -63,8 +63,11 @@ Use the `airflow/dags/support/<project>/dbt` layout so the relative dependency o
 `cyber_dbt` resolves. The template accepts `warn_after_hours` and
 `error_after_hours` answers for `_dlt_loads`. The project name drives the dbt
 project, profile, and selector. The source name drives source references and
-the folder beneath `models/staging/`. Replace the example `events` table and
-`rpt_example_events` snapshot model with the project's real input and output grain.
+the folder beneath `models/staging/`. Set `resource_name` to the landed dlt table
+and `resource_key` to its identifier column. They default to `events` and
+`event_id`. The resource name configures the source relation and its landing path.
+The scaffold projects the identifier as `event_pk`. Replace the example models
+with models named for your actual input and reporting grain.
 The scaffold includes the root schema-naming and DuckDB column-quoting macros.
 
 Put each source's staging models, `_<source>__sources.yml`, and
@@ -94,6 +97,22 @@ Oracle merge publications use the declared primary key.
 
 Run the [scaffold smoke test](../tests/unit/test_dbt_scaffold.py) with
 `uv run pytest -q tests/unit/test_dbt_scaffold.py`. The test generates a scratch
-project, builds it from a fixture, and checks that a missing merge key and a
-misnamed source YAML fail the convention gate. See the [inventory plan](../docs/plans/inventory-pipeline.md)
-for the later dlt and Airflow work.
+project with different project, source, and resource names. It builds from a
+custom identifier field and checks that a missing merge key and a misnamed
+source YAML fail the convention gate.
+
+## dlt and Airflow scaffolding decision
+
+| Concern | CWE | Inventory |
+| --- | --- | --- |
+| dlt extraction | Four REST API resources capture a complete snapshot. Ingest requires a load ID. | One filesystem resource appends new JSONL batches behind a filename cursor. Ingest can return no new load. |
+| Input selection | The DAG selects the last load returned by ingest. | The DAG selects every returned load. |
+| Reporting | A complete snapshot replaces the Oracle tables. | A stock merge publishes changes after Oracle's last successful checkpoint. |
+
+Copier generates the common dbt structure. Both pipelines already reuse
+`support.common.ingestion.run_ingest` for landing and `build_pipeline` for
+Airflow task dependencies, replay, and retries. Keep each source's extractor
+and DAG configuration in its project so an author chooses the cursor, load
+policy, and publication strategy explicitly. See the
+[CWE DAG](../airflow/dags/main/cwe/cwe_ingest.py) and
+[inventory DAG](../airflow/dags/main/inventory/inventory_ingest.py) for examples.

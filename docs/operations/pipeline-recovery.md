@@ -165,6 +165,10 @@ the configured DuckDB or automatically add `--full-refresh`.
 - Selections are keyed by dbt source name. Normal runs replace only the builder's
   `ingest_source` entry; other configured selections remain intact. Replay overrides
   the supplied source entries, preserving unspecified configured entries.
+- Pipeline authors document supported load-selection modes and the ranges required
+  for recovery. Inventory replays include every completed load from the first load
+  being replayed through the latest completed load at replay setup. See the
+  [inventory load-selection policy](../../airflow/dags/support/inventory/README.md#load-selection-and-replay).
 - For multi-source builds, retain the exact source selections and resource object
   keys needed to reproduce the output. Use that provenance to recover the dbt build.
   Publication checkpoints and receipts track reporting targets and output batches.

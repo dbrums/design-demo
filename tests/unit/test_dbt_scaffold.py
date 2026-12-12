@@ -57,6 +57,10 @@ def test_scaffold_builds_and_rejects_missing_merge_key(tmp_path):
         "-d",
         "source_name=sample_source",
         "-d",
+        "resource_name=shipments",
+        "-d",
+        "resource_key=shipment_id",
+        "-d",
         "warn_after_hours=2",
         "-d",
         "error_after_hours=8",
@@ -69,9 +73,9 @@ def test_scaffold_builds_and_rejects_missing_merge_key(tmp_path):
     assert (project / "macros/get_column_names.sql").is_file()
     run("dbt-bouncer", "run", "--only", "manifest_checks")
 
-    source = landing / "events/load_date=2026-12-08/load_id=sample"
+    source = landing / "shipments/load_date=2026-12-08/load_id=sample"
     source.mkdir(parents=True)
-    (source / "events.jsonl").write_text('{"event_id": "evt-1"}\n', encoding="utf-8")
+    (source / "rows.jsonl").write_text('{"shipment_id": "ship-1"}\n', encoding="utf-8")
     (landing / "_dlt_loads").mkdir()
     (landing / "_dlt_loads" / "loads.jsonl").write_text(
         json.dumps(
@@ -89,7 +93,7 @@ def test_scaffold_builds_and_rejects_missing_merge_key(tmp_path):
     with duckdb.connect(str(database), read_only=True) as connection:
         assert connection.execute(
             "SELECT event_pk FROM reporting.rpt_example_events"
-        ).fetchall() == [("evt-1",)]
+        ).fetchall() == [("ship-1",)]
 
     properties = project / "models/reporting/_reporting__models.yml"
     config = yaml.safe_load(properties.read_text(encoding="utf-8"))

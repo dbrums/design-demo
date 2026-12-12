@@ -33,18 +33,23 @@ models:
         description: "Stable identifier derived from the warehouse and SKU pair."
       - name: warehouse_id
         data_type: varchar
+        data_tests: [not_null]
         description: "Warehouse that holds the stock."
       - name: sku
         data_type: varchar
+        data_tests: [not_null]
         description: "Stock keeping unit within the warehouse."
       - name: quantity_on_hand
         data_type: bigint
+        data_tests: [not_null]
         description: "Absolute quantity in the winning stock observation."
       - name: occurred_at
         data_type: timestamp with time zone
+        data_tests: [not_null]
         description: "Event time of the winning observation."
       - name: last_event_id
         data_type: varchar
+        data_tests: [not_null, unique]
         description: "Source event ID of the winning stock observation."
       - name: _last_updated_at
         data_type: timestamp

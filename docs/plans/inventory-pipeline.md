@@ -85,6 +85,10 @@ for deployment DDL, the Airflow DAG, same-batch retries, and a full reseed.
 **Review checkpoint** — Review accepted and rejected test suggestions. Generate
 another scratch project and confirm it installs, parses, and passes conventions.
 
+See the [inventory Testgen review](../../airflow/dags/support/inventory/README.md#testgen-review)
+for the results and the [scaffolding decision](../../features/dbt_project_and_templates.md#dlt-and-airflow-scaffolding-decision)
+for the CWE and inventory comparison.
+
 ## Phase 6. Pilot anomaly detection
 
 Generate a longer history of completed batches with a planted volume anomaly.

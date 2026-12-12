@@ -2,8 +2,9 @@ version: 2
 
 models:
   - name: stg_example_events
-    description: "Example events from the selected completed loads."
+    description: "Example staging for the [[ resource_name ]] resource from selected completed loads."
     columns:
       - name: event_pk
         data_type: varchar
+        description: "Identifier from the landed [[ resource_key ]] field."
         data_tests: [not_null, unique]

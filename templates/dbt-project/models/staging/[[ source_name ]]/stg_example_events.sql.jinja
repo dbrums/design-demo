@@ -1,3 +1,3 @@
-select cast(events.event_id as varchar) as event_pk
-from {{ source('[[ source_name ]]', 'events') }} as events
-where {{ cyber_dbt.selected_load_predicate('[[ source_name ]]', 'events') }}
+select cast(landed."[[ resource_key ]]" as varchar) as event_pk
+from {{ source('[[ source_name ]]', '[[ resource_name ]]') }} as landed
+where {{ cyber_dbt.selected_load_predicate('[[ source_name ]]', 'landed') }}

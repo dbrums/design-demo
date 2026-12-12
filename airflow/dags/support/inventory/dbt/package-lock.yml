@@ -1,4 +1,7 @@
 packages:
   - local: ../../common/dbt
     name: cyber_dbt
-sha1_hash: c4e6b3b2e10e74964564d70bd6044df20c4e379f
+  - name: testgen
+    package: kgmcquate/testgen
+    version: 1.0.3
+sha1_hash: 77727b482a0ba84f12d94f0268618feff78b1c47

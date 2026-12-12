@@ -23,6 +23,24 @@ source_name:
     This name is reserved for shared tooling.
     {% endif %}
 
+resource_name:
+  type: str
+  default: events
+  help: The first landed dlt resource to stage
+  validator: >-
+    {% if not (resource_name | regex_search('^[a-z][a-z0-9_]*$')) %}
+    Use a lowercase letter followed by lowercase letters, digits, and underscores.
+    {% endif %}
+
+resource_key:
+  type: str
+  default: event_id
+  help: The landed identifier column to use in the scaffold model
+  validator: >-
+    {% if not (resource_key | regex_search('^[a-z][a-z0-9_]*$')) %}
+    Use a lowercase letter followed by lowercase letters, digits, and underscores.
+    {% endif %}
+
 warn_after_hours:
   type: int
   default: 1
