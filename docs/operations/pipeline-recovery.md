@@ -135,20 +135,21 @@ again. Manual UI/CLI/API runs without replay configuration still perform normal
 ingestion. Scheduled runs cannot request replay.
 
 Manual replay bypasses ingestion and the normal source-recency gate, builds from
-explicit retained input, and defaults publication to off. Historical input is
-intentionally old; assess its validity through project
-tests and the documented reconstruction procedure, not an expectation of recent
-ingestion. Publication requires intentional opt-in and unchanged validated input.
+explicit retained input, and publishes after a successful dbt build by default.
+Assess historical input using project tests and the documented reconstruction
+procedure. Set `"publish": false` for a build-only replay when you want to inspect
+the output in DuckDB first.
 
-In a configured Airflow environment, a CWE replay request is:
+In a configured Airflow environment, this CWE replay builds and tests a retained
+snapshot with publication disabled.
 
 ```bash
 airflow dags trigger cwe_ingest --conf \
-  '{"run_mode":"replay","load_selection":{"cwe":{"mode":"load_ids","load_ids":["123.456"]}}}'
+  '{"run_mode":"replay","load_selection":{"cwe":{"mode":"load_ids","load_ids":["123.456"]}},"publish":false}'
 ```
 
-Add `"publish": true` to opt in to Oracle publication. A history-aware pipeline can
-instead use `{"run_mode":"replay","load_selection":{"cwe":{"mode":"all"}}}`.
+To publish the replay, omit the flag or set `"publish": true`. A history-aware
+pipeline can select `mode: all` for its source.
 Missing selection or `mode: latest` is rejected before extraction. Each dbt project
 validates the fields/meaning of its explicit selection. The builder accepts the
 project's `dbt_target`, `dbt_vars`, and optional `dbt_selector`; replay does not reset

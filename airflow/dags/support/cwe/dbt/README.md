@@ -192,15 +192,16 @@ make dbt-run \
   DBT_VARS='{"load_selection":{"cwe":{"mode":"exact","load_date":"2026-11-12","load_id":"123.456"}}}'
 ```
 
-The same Airflow DAG supports explicit manual replay without extracting again:
+The same Airflow DAG supports explicit manual replay from retained landing files.
+This example runs a build-only replay.
 
 ```bash
 airflow dags trigger cwe_ingest --conf \
-  '{"run_mode":"replay","load_selection":{"cwe":{"mode":"load_ids","load_ids":["123.456"]}}}'
+  '{"run_mode":"replay","load_selection":{"cwe":{"mode":"load_ids","load_ids":["123.456"]}},"publish":false}'
 ```
 
-Publication defaults off; add `"publish": true` to intentionally publish the replay.
-The same `cwe_reporting` build/tests run against the configured DuckDB. Replay is not
-an isolated workspace or automatic full refresh. Keep other writers out and follow
-the recovery runbook before publishing historical output. `mode: all` is available
-for history-aware projects, not a valid single-snapshot CWE reporting rebuild.
+With the `publish` flag omitted, a successful replay publishes to Oracle. The
+same `cwe_reporting` build and tests run against the configured DuckDB. Prepare
+the required DuckDB state, keep other writers out, and follow the recovery runbook
+when publishing historical output. For CWE reporting, select the completed load
+IDs for one known snapshot.

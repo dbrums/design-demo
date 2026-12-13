@@ -127,8 +127,8 @@ business states correctly.
 
 The standard Airflow workflow also supports manually triggered replay. It skips
 extraction and current-source freshness checks because the input is deliberately
-historical. Oracle publication is off by default, allowing a rebuild to be checked
-before it changes target data.
+historical. A successful replay publishes to Oracle by default. Operators can
+request a build-only replay to review the rebuilt results in DuckDB.
 
 **Freshness and correctness are separate checks.** Standard normal runs execute the
 freshness step before the build. Each project must configure meaningful source

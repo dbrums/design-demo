@@ -138,13 +138,13 @@ Retry the `publish` task while its DuckDB output is still current. A retry after
 an uncertain Oracle commit reads the checkpoint and sends any outstanding rows.
 If a later build succeeds and publishes, it picks up outstanding rows from the
 failed publication too. When recovery requires rerunning the build, select the
-complete [replay range](#load-selection-and-replay) and opt in to publication.
-Replace `LOAD_ID_2` and `LOAD_ID_3` with the completed load IDs for the example
-range. Include all intervening IDs for a longer range.
+complete [replay range](#load-selection-and-replay). A successful replay
+publishes by default. Replace `LOAD_ID_2` and `LOAD_ID_3` with the completed load
+IDs for the example range. Include all intervening IDs for a longer range.
 
 ```bash
 airflow dags trigger inventory_ingest --conf \
-  '{"run_mode":"replay","load_selection":{"inventory":{"mode":"load_ids","load_ids":["LOAD_ID_2","LOAD_ID_3"]}},"publish":true}'
+  '{"run_mode":"replay","load_selection":{"inventory":{"mode":"load_ids","load_ids":["LOAD_ID_2","LOAD_ID_3"]}}}'
 ```
 
 If DuckDB state was lost or is suspect, pause the DAG and rebuild in a separate

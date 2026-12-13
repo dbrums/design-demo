@@ -141,7 +141,7 @@ def _run_options(conf: dict[str, Any], run_type: str) -> dict[str, Any]:
         # Each dbt project validates the fields/semantics of its selection modes.
     elif selection is not None:
         raise ValueError("load_selection requires run_mode=replay")
-    publish = conf.get("publish", mode == "normal")
+    publish = conf.get("publish", True)
     if not isinstance(publish, bool):
         raise ValueError("publish must be a JSON boolean")
     return {"run_mode": mode, "load_selection": selection, "publish": publish}

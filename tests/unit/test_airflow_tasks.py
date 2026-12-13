@@ -141,8 +141,12 @@ def test_normal_is_default(dag, run_type) -> None:
     assert dag.get_task("should_publish").python_callable("artifacts", request)
 
 
-@pytest.mark.parametrize("publish", [None, False, True])
-def test_replay_requires_opt_in_to_publish(dag, publish) -> None:
+@pytest.mark.parametrize(
+    "publish,expected",
+    [(None, True), (False, False), (True, True)],
+    ids=["default", "opt-out", "explicit-publish"],
+)
+def test_replay_publication_defaults_and_overrides(dag, publish, expected) -> None:
     conf = {"run_mode": "replay", "load_selection": {"cwe": {"mode": "all"}}}
     if publish is not None:
         conf["publish"] = publish
@@ -151,9 +155,8 @@ def test_replay_requires_opt_in_to_publish(dag, publish) -> None:
     assert dag.get_task("select_input").python_callable(None, request) == {
         "cwe": {"mode": "all"}
     }
-    assert dag.get_task("should_publish").python_callable("artifacts", request) is (
-        publish is True
-    )
+    gate = dag.get_task("should_publish")
+    assert gate.python_callable("artifacts", request) is expected
 
 
 @pytest.mark.parametrize(
@@ -265,7 +268,12 @@ def test_completed_empty_snapshot_is_not_treated_as_no_package(dag):
     ) == {"cwe": {"mode": "load_ids", "load_ids": ["empty-snapshot"]}}
 
 
-def test_build_only_replay_skips_publication_after_success(dag, monkeypatch):
+@pytest.mark.parametrize(
+    "publish_config,expected", [({}, True), ({"publish": False}, False)]
+)
+def test_replay_publication_gate_after_success(
+    dag, monkeypatch, publish_config, expected
+):
     gate = dag.get_task("should_publish")
     gate.op_args = ("successful-build/artifacts",)
     skipped = Mock()
@@ -276,13 +284,20 @@ def test_build_only_replay_skips_publication_after_success(dag, monkeypatch):
                 "task": gate,
                 "ti": SimpleNamespace(map_index=-1),
                 "dag_run": run_request(
-                    {"run_mode": "replay", "load_selection": {"cwe": {"mode": "all"}}}
+                    {
+                        "run_mode": "replay",
+                        "load_selection": {"cwe": {"mode": "all"}},
+                        **publish_config,
+                    }
                 ),
             }
         )
-        is False
+        is expected
     )
-    assert {t.task_id for t in skipped.call_args.kwargs["tasks"]} == {"publish"}
+    if expected:
+        skipped.assert_not_called()
+    else:
+        assert {t.task_id for t in skipped.call_args.kwargs["tasks"]} == {"publish"}
 
 
 def test_task_retries_can_be_overridden_independently(pipeline_options, tmp_path):

@@ -67,11 +67,8 @@ the combined state before the Python publisher sends changes to Oracle. The
 live walkthrough queries Oracle to show the records and averages that
 Learning Analytics would see in the dashboard.
 
-**Implementation note for the demo.** Update `_run_options` in the shared
-Airflow pipeline builder so manual replays publish to Oracle by default
-after a successful dbt build and required tests. Today, a replay needs
-`publish: true` to opt in. Update the shared replay tests and the recovery
-runbook when this change is implemented.
+Manual replays publish to Oracle by default after a successful dbt build
+and required tests. Set `publish: false` for a build-only replay.
 [Shared pipeline builder](airflow/dags/support/common/pipeline.py)
 
 ## Activity schema

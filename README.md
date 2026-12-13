@@ -26,10 +26,11 @@ Normal DAG runs perform four stages, with small native Airflow control-flow task
    and reporting tables.
 4. Replace the Oracle reporting tables in one transaction.
 
-Manual replay bypasses ingestion/freshness and builds from an explicit retained-input
-selection. Publication defaults off for replay. Successful incremental ingestion with
-no new package still checks freshness, then skips build/publication; CWE's snapshot
-entrypoint requires a load package.
+Manual replay bypasses ingestion and freshness, builds from an explicit retained-input
+selection, and publishes after a successful dbt build. Use `"publish": false` for a
+build-only replay. Successful incremental ingestion with no new package still checks
+freshness, then skips build and publication. CWE's snapshot entrypoint requires a load
+package.
 
 Airflow supplies task status, retries, and logs. dlt's filesystem `_dlt_loads` files
 identify completed loads, so the POC does not add another ingestion control table.
@@ -330,23 +331,25 @@ documentation separately if needed. Existing runtime files/catalogs are preserve
 ## Replay retained landing input through Airflow
 
 Manual UI/CLI/API runs default to normal ingestion. Supply JSON configuration to
-request replay, for example through the UI's run configuration or the CLI in the
-configured Airflow environment:
+request replay. The following Airflow CLI example builds and tests a retained
+snapshot in DuckDB with publication disabled.
 
 ```bash
 airflow dags trigger cwe_ingest --conf \
-  '{"run_mode":"replay","load_selection":{"cwe":{"mode":"load_ids","load_ids":["123.456"]}}}'
+  '{"run_mode":"replay","load_selection":{"cwe":{"mode":"load_ids","load_ids":["123.456"]}},"publish":false}'
 ```
 
-This skips ingestion/freshness, builds/tests the same project selector, and does not
-publish. Add `"publish": true` only when intentionally publishing that replay.
-Replay requires an explicit selection and rejects `latest`; scheduled runs cannot
-request replay. It does not automatically reset state or add `--full-refresh`.
+Replay skips ingestion and freshness and runs the same project selector. With
+the `publish` flag omitted, a successful replay publishes to Oracle. Replay
+requires a selection with a mode other than `latest` and a manual trigger.
+Prepare the required DuckDB state according to the project's rebuild
+procedure before triggering the replay.
 
-For a history-aware project's DAG, whole-history replay uses:
+For a history-aware project's DAG, this request builds and tests the full history
+in DuckDB.
 
 ```json
-{"run_mode":"replay","load_selection":{"cwe":{"mode":"all"}},"publish":false}
+{"run_mode":"replay","load_selection":{"inventory":{"mode":"all"}},"publish":false}
 ```
 
 CWE reporting represents one snapshot, so use a known snapshot's load IDs instead

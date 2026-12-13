@@ -27,6 +27,9 @@ Review each phase at its checkpoint before starting the next one.
 omitted reaches the publisher after a successful build. An explicit false value
 skips publication, and a failed dbt audit blocks it.
 
+Phase 1 passed this checkpoint in the shared Airflow test suite. The checked-in
+build-only replay examples explicitly set `publish: false`.
+
 [Shared pipeline builder](../../airflow/dags/support/common/pipeline.py) ·
 [Airflow tests](../../tests/unit/test_airflow_tasks.py) ·
 [Recovery runbook](../operations/pipeline-recovery.md#historical-replay-and-backfills)

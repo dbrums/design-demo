@@ -116,7 +116,7 @@ target rather than hardcoding `dev`; defer any broader task-library restructurin
 | Mode | Input and execution |
 |---|---|
 | Normal (default) | Ingest, required freshness, build from returned loads, publish |
-| Replay | Skip ingestion/recency checks; build from explicit retained input; optionally publish |
+| Replay | Skip ingestion and recency checks, build from explicit retained input, publish by default |
 
 Normal ingestion keeps `multiple_load_policy=last|all_returned`. Replay supplies an
 explicit dbt selection instead. A manual full-history request could be:
@@ -124,7 +124,7 @@ explicit dbt selection instead. A manual full-history request could be:
 ```json
 {
   "run_mode": "replay",
-  "load_selection": {"cwe": {"mode": "all"}},
+  "load_selection": {"inventory": {"mode": "all"}},
   "publish": false
 }
 ```
@@ -132,9 +132,9 @@ explicit dbt selection instead. A manual full-history request could be:
 - Scheduled runs use normal mode. Manual UI/CLI/API runs default to normal and may
   explicitly request replay. Reject an explicit replay request on a scheduled run.
   Native backfill integration is deferred, not a promised generic feature.
-- Require replay selection: retained IDs, a date range, or `mode: all`. Do not fall
-  back to ingestion or implicit `latest`. Publication defaults off for replay and
-  requires an intentional opt-in.
+- Require an explicit replay selection of retained IDs, a date range, or
+  `mode: all`. Publication defaults on after a successful build. Set
+  `publish: false` for build-only replays.
 - Full-history selection is not a rebuild algorithm. Each project documents initial
   state, ordering, code/vars, and whether it needs a clean/isolated DuckDB, a full
   refresh, or chronological processing. Do not automatically add `--full-refresh`
@@ -160,7 +160,7 @@ so normal runs and external writers would still require operational coordination
 
 Acceptance: CWE rejects a missing snapshot; a no-new-data incremental fixture runs
 freshness without building or publishing empty data. Test normal/replay branching,
-explicit historical vars, a non-default dbt target, publication default-off/opt-in,
+explicit historical vars, a non-default dbt target, publication defaults and overrides,
 and failure/skip propagation. Verify explicit-load CWE replay and full-history
 selection against a suitable fixture without new extraction. No backfill-specific
 implementation or tests are required now.

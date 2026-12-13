@@ -47,8 +47,8 @@ flowchart LR
 
 Airflow remains responsible for dependencies, retries, status, and logs. Its reusable
 tasks also support workflows outside the standard sequence. Manual replay bypasses
-extraction and current-source freshness checks; publication defaults off so rebuilt
-results can be reviewed first.
+extraction and current-source freshness checks and publishes after required checks
+pass. Operators can request a build-only replay to review the rebuilt results first.
 
 ## Benefits over the existing approach
 
