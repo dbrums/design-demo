@@ -231,13 +231,39 @@ the reporting key was invalid.
 
 ## Step through the demo with Invoke
 
-For the demo implementation, add `invoke` to the project's locked development
-dependencies and define the task collection in `demo_tasks.py`. The tasks call
-the generator and Airflow directly. Preparation generates the fixtures, and
-the walkthrough tasks copy the selected files into the source folder and
-trigger the same pipeline. Run the commands from the repository root. List
-the tasks with `uv run --locked invoke -c demo_tasks --list`.
-[Invoke task collections](https://docs.pyinvoke.org/en/stable/concepts/loading.html)
+Run the commands from the repository root. The Phase 2 tasks `prepare`,
+`run --step=0001` through `run --step=0003`, and `reset` are available. These
+steps land the source files and record completed load IDs. The table below
+describes the full rehearsal once the modeling and publication phases are
+complete.
+
+For a local rehearsal, install both locked environments and start Airflow in
+its own terminal.
+
+```sh
+uv sync --locked
+uv sync --project airflow --locked
+export AIRFLOW_HOME="$PWD/airflow/.airflow-home"
+export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
+export AIRFLOW__CORE__LOAD_EXAMPLES=False
+uv run --project airflow --locked airflow standalone
+```
+
+Use the same Airflow configuration in the terminal running Invoke. To keep
+the rehearsal in a separate directory, set `ACTIVITIES_WORKSPACE` to the
+same absolute path for Invoke and Airflow before starting either. List the
+available tasks with `uv run --locked invoke -c demo_tasks --list`.
+
+`prepare` writes the fixtures under `data_lake/demo/activities/fixtures/`.
+`run` releases one file to `activities_source_data/` and waits for its exact
+Airflow run. Land the files in numerical order. If waiting times out, run the
+same step to resume waiting. A repeat after a successful run reports an empty
+load list. Airflow writes the landing receipt under
+`data_lake/demo/activities/state/receipts/`, and Invoke writes the run result
+under `data_lake/demo/activities/state/runs/`. `reset` clears the released
+files, the activities landing dataset, and the working state for another run.
+Keep the prepared fixtures for each rehearsal.
+[Invoke collection](demo_tasks.py)
 
 | Command | What to do or show |
 | --- | --- |

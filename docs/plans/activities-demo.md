@@ -66,6 +66,14 @@ Release two files in order and verify their landing files, completed-load
 markers, and recorded IDs. A repeated ingest of those filenames returns no new
 load. Reset restores the demo's starting state for another run.
 
+Verified with local Airflow. Batches 1 and 2 each landed 1,000 rows and
+recorded a distinct completed dlt load ID. Repeating either filename returned
+an empty load list. A timed-out invocation resumed the same Airflow run.
+Reset preserved all 32 prepared files, and Batch 1 loaded again afterward.
+The activities DAG runs ingestion in this phase. dbt and Oracle join it in
+Phase 3.
+
+[Invoke collection](../../demo_tasks.py) ·
 [Filesystem ingest pattern](../../airflow/dags/support/inventory/ingest.py) ·
 [Shared ingestion](../../airflow/dags/support/common/ingestion.py)
 
