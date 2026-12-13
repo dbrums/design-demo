@@ -1,0 +1,4 @@
+packages:
+  - local: ../../common/dbt
+    name: cyber_dbt
+sha1_hash: c4e6b3b2e10e74964564d70bd6044df20c4e379f

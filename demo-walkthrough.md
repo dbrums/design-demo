@@ -165,6 +165,15 @@ Oracle updates Quiz 1 to **85.0** and inserts Quiz 3 at **95.0**. Quiz 3
 appears under Monday's completion date, 21 hours before its Tuesday
 `loaded_at`.
 
+Run this query in DuckDB and in Oracle to show the reporting date and the
+later upload time for Quiz 3.
+
+```sql
+select zone, score, activity_date, completed_at, loaded_at
+from reporting.rpt_activities
+where activity_id = '82d9170b-2d7c-5e76-8ffb-8dd1a99799dd';
+```
+
 ### 3. Batch 3 fails the cross-zone ID audit
 
 The initial source contract promised global activity IDs, so the Oracle model
@@ -176,7 +185,7 @@ team confirms that each zone guarantees uniqueness only within its own database.
 
 Copy in batch `0003`. The new batch looks unique on its own. The dbt audit
 checks the combined current records in DuckDB and flags both rows before the
-reporting merge. Show where the run stopped and query Oracle for the last
+Oracle merge. Show where the run stopped and query Oracle for the last
 validated scores. This is the write–audit–publish example.
 
 Derive the reporting key from `(zone, activity_id)`. Add required tests for
@@ -231,11 +240,9 @@ the reporting key was invalid.
 
 ## Step through the demo with Invoke
 
-Run the commands from the repository root. The Phase 2 tasks `prepare`,
-`run --step=0001` through `run --step=0003`, and `reset` are available. These
-steps land the source files and record completed load IDs. The table below
-describes the full rehearsal once the modeling and publication phases are
-complete.
+Run the commands from the repository root. Phase 3 covers `prepare`,
+`scaffold`, `profile`, `conventions`, `run --step=0001`, `run --step=0002`,
+and `reset`. The table also lists the remaining rehearsal steps.
 
 For a local rehearsal, install both locked environments and start Airflow in
 its own terminal.
@@ -243,10 +250,23 @@ its own terminal.
 ```sh
 uv sync --locked
 uv sync --project airflow --locked
+uv run --locked dbt deps --project-dir airflow/dags/support/activities/dbt
+uv run --locked dbt deps --project-dir tooling/activities_demo/dbt_profile
 export AIRFLOW_HOME="$PWD/airflow/.airflow-home"
 export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
 export AIRFLOW__CORE__LOAD_EXAMPLES=False
-uv run --project airflow --locked airflow standalone
+uv run --project airflow --locked --env-file .env airflow standalone
+```
+
+Start the local Oracle service with `docker compose up -d oracle`. For an
+existing Oracle volume, apply the Activities migration once before trying to
+publish. The fresh-volume initialization already creates the table. Run the
+migration after the publication watermark table has been provisioned.
+[Activities Oracle migration](oracle/migrations/008_create_activities.sql)
+
+```sh
+docker compose exec -T oracle sqlplus -s '/ as sysdba' \
+  < oracle/migrations/008_create_activities.sql
 ```
 
 Use the same Airflow configuration in the terminal running Invoke. To keep
@@ -258,17 +278,28 @@ available tasks with `uv run --locked invoke -c demo_tasks --list`.
 `run` releases one file to `activities_source_data/` and waits for its exact
 Airflow run. Land the files in numerical order. If waiting times out, run the
 same step to resume waiting. A repeat after a successful run reports an empty
-load list. Airflow writes the landing receipt under
+load list. If only Oracle publication fails, retry the failed publish task
+in that Airflow run to reuse its completed dbt build. Airflow audits the
+combined DuckDB state before merging changed
+rows into `reporting.rpt_activities` in Oracle. It writes the landing receipt under
 `data_lake/demo/activities/state/receipts/`, and Invoke writes the run result
-under `data_lake/demo/activities/state/runs/`. `reset` clears the released
-files, the activities landing dataset, and the working state for another run.
-Keep the prepared fixtures for each rehearsal.
+under `data_lake/demo/activities/state/runs/`. The DuckDB file and dbt build
+artifacts are under that same state directory. `profile` writes `activities.html`
+and `testgen.yml` under `data_lake/demo/activities/profiling/`.
+
+Use a dedicated Oracle demo database when running independent rehearsals.
+Each `ACTIVITIES_WORKSPACE` has its own local paths, and every workspace uses
+the same Activities table and watermark within the configured Oracle database.
+Use `reset --oracle` with the demo Oracle credentials for a fresh rehearsal
+after publishing. It clears the Activities table and its checkpoint along
+with the released files, landing dataset, and DuckDB state. Prepared fixtures
+remain available for reuse.
 [Invoke collection](demo_tasks.py)
 
 | Command | What to do or show |
 | --- | --- |
 | `uv run --locked invoke -c demo_tasks prepare` | Generate all walkthrough batches, the profiling sample, and the Elementary baseline and anomaly batches in the fixture folder before rehearsal. |
-| `uv run --locked invoke -c demo_tasks reset` | Restore the initial models, including the original key and Winter-only filter. Reset the demo source, dlt state, landing area, DuckDB, and Oracle targets. Reuse the prepared fixtures. |
+| `uv run --locked --env-file .env invoke -c demo_tasks reset --oracle` | Clear the demo source, dlt state, landing area, DuckDB, and Activities Oracle data and watermark. Reuse the prepared fixtures. |
 | `uv run --locked invoke -c demo_tasks scaffold` | Show the Copier scaffold in a scratch directory. |
 | `uv run --locked invoke -c demo_tasks profile` | Open the fg-data-profiling report and review Testgen's suggestions. |
 | `uv run --locked invoke -c demo_tasks conventions` | Show the missing merge-key failure with dbt-bouncer, restore the key, and rerun. |

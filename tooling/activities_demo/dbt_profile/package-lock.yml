@@ -1,0 +1,5 @@
+packages:
+  - name: testgen
+    package: kgmcquate/testgen
+    version: 1.0.3
+sha1_hash: ac191c95c6343cd8bd83ee1321bd779fef13ae79

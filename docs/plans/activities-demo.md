@@ -70,8 +70,7 @@ Verified with local Airflow. Batches 1 and 2 each landed 1,000 rows and
 recorded a distinct completed dlt load ID. Repeating either filename returned
 an empty load list. A timed-out invocation resumed the same Airflow run.
 Reset preserved all 32 prepared files, and Batch 1 loaded again afterward.
-The activities DAG runs ingestion in this phase. dbt and Oracle join it in
-Phase 3.
+At this checkpoint the Activities DAG ran ingestion only.
 
 [Invoke collection](../../demo_tasks.py) ·
 [Filesystem ingest pattern](../../airflow/dags/support/inventory/ingest.py) ·
@@ -103,6 +102,26 @@ Phase 3.
 for both zones, including Quiz 1 at 70.0 and Quiz 2 at 80.0. Batch 2 updates
 Quiz 1 to 85.0 and inserts Quiz 3 at 95.0 under Monday's completion date.
 Walk one row from the source JSONL and dlt receipt through DuckDB to Oracle.
+
+Verified with local Airflow, DuckDB, and Oracle. Batch 1 landed 251 Fall and
+749 Winter activities. Oracle received the Winter rows, including Quiz 1 at
+70.0 and Quiz 2 at 80.0. Batch 2 sent 1,000 changed rows through the Oracle
+watermark, bringing the total to 1,748. Quiz 1 changed to 85.0, and Quiz 3
+published at 95.0 under January 11, its original UTC completion date.
+Reset cleared the Activities Oracle rows and checkpoint, and a fresh run of
+both batches restored the same results.
+
+DuckDB merges by zone and GUID in `int_activities_current`. The reporting
+table projects the combined state and carries forward the internal row
+timestamps. Its GUID uniqueness test runs before the Oracle merge. A separate
+dbt test run confirmed that replaying Batch 1 preserves the corrected score
+and that a cross-zone GUID collision fails the reporting audit.
+
+The Copier, Testgen, fg-data-profiling, and dbt-bouncer demonstrations ran on
+scratch data. Testgen suggested GUID uniqueness and a score range of 0–100.
+The GUID suggestion reflects the ordinary sample. The grading rules set the
+score limits and the valid type and subtype pairs. dbt-bouncer rejected the
+missing Oracle merge key and passed all 97 checks after it was restored.
 
 [Shared dbt package](../../airflow/dags/support/common/dbt/README.md) ·
 [Oracle publisher](../../airflow/dags/support/common/reporting.py) ·

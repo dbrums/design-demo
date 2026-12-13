@@ -1,0 +1,7 @@
+selectors:
+  - name: activities_reporting
+    description: "Reporting models and their tests"
+    definition:
+      method: tag
+      value: activities_reporting
+      indirect_selection: eager

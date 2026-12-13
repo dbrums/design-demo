@@ -1,0 +1,45 @@
+version: 2
+
+models:
+  - name: stg_activities
+    description: Activity versions from the selected completed loads.
+    columns:
+      - name: activity_version_pk
+        data_type: varchar
+        data_tests: [not_null, unique]
+      - name: activity_id
+        data_type: varchar
+        data_tests: [not_null]
+      - name: zone
+        data_type: integer
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2]
+                quote: false
+      - name: activity_type
+        data_type: varchar
+        data_tests: [not_null]
+      - name: activity_subtype
+        data_type: varchar
+        data_tests: [not_null]
+      - name: testing_window
+        data_type: varchar
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [Fall, Winter]
+      - name: score
+        data_type: double
+        data_tests: [not_null]
+      - name: completed_at
+        data_type: timestamp with time zone
+        data_tests: [not_null]
+      - name: loaded_at
+        data_type: timestamp with time zone
+        data_tests: [not_null]
+      - name: updated_at
+        data_type: timestamp with time zone
+        data_tests: [not_null]

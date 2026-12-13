@@ -1,0 +1,30 @@
+name: "activities"
+version: "1.0.0"
+config-version: 2
+profile: "activities"
+
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  load_selection:
+    "activities": {mode: latest}
+  cyber_dbt:
+    landing_path_env_vars:
+      "activities": DLT_LANDING_PATH
+
+models:
+  cyber_dbt:
+    selected_loads:
+      +enabled: true
+      +tags: ["activities_reporting"]
+  "activities":
+    +tags: ["activities_reporting"]
+    staging:
+      +schema: staging
+      +materialized: table
+    intermediate:
+      +schema: intermediate
+      +materialized: table
+    reporting:
+      +schema: reporting
+      +materialized: table

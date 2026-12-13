@@ -4,17 +4,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from airflow.sdk import dag, get_current_context, task
-from support.common.airflow_tasks import ingest
+from support.common.pipeline import build_pipeline
 
 DAGS_DIR = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = DAGS_DIR.parents[1]
 WORKSPACE = Path(os.environ.get("ACTIVITIES_WORKSPACE", PROJECT_ROOT)).resolve()
 STATE = WORKSPACE / "data_lake/demo/activities/state"
+LANDING = WORKSPACE / "data_lake/landing"
 
 
 @dag(
     dag_id="activities_ingest",
-    description="Land numbered learning activity batches.",
+    description="Land learning activity batches, audit them, and publish to Oracle.",
     start_date=datetime(2026, 11, 1, tzinfo=UTC),
     schedule=None,
     catchup=False,
@@ -23,14 +24,22 @@ STATE = WORKSPACE / "data_lake/demo/activities/state"
     tags=["activities", "demo"],
 )
 def activities_ingest() -> None:
-    loaded = ingest.override(python=str(PROJECT_ROOT / ".venv/bin/python"))(
+    tasks = build_pipeline(
+        dags_directory=DAGS_DIR,
+        project_venv=str(PROJECT_ROOT / ".venv"),
         ingest_callable="support.activities.ingest:run_ingest",
-        landing_url=str(WORKSPACE / "data_lake/landing"),
+        ingest_source="activities",
+        landing_url=str(LANDING),
+        landing_dataset="activities",
+        landing_path=str(LANDING / "activities"),
         pipelines_dir=str(STATE / "dlt"),
-        dataset_name="activities",
-        dags_path=str(DAGS_DIR),
+        database_path=str(STATE / "activities.duckdb"),
+        dbt_project_dir=str(DAGS_DIR / "support/activities/dbt"),
+        dbt_runs_dir=str(STATE / "dbt"),
+        dbt_selector="activities_reporting",
+        multiple_load_policy="all_returned",
     )
-    loaded.operator.env_vars = {
+    tasks["ingest"].env_vars = {
         "ACTIVITIES_SOURCE_DATA_DIR": str(WORKSPACE / "activities_source_data")
     }
 
@@ -54,7 +63,8 @@ def activities_ingest() -> None:
         )
         pending_path.replace(path)
 
-    record_landing(loaded, str(STATE / "receipts"))
+    recorded = record_landing(tasks["ingest"].output, str(STATE / "receipts"))
+    recorded >> tasks["freshness"]
 
 
 activities_ingest()

@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from fcntl import LOCK_EX, flock
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -18,6 +18,9 @@ from invoke.exceptions import Exit
 from tooling.activities_demo.fixtures import prepare_fixtures, write_fixture
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+DBT_PROJECT = PROJECT_ROOT / "airflow/dags/support/activities/dbt"
+PROFILE_PROJECT = PROJECT_ROOT / "tooling/activities_demo/dbt_profile"
+BIN = PROJECT_ROOT / ".venv/bin"
 WORKSPACE = Path(os.environ.get("ACTIVITIES_WORKSPACE", PROJECT_ROOT)).resolve()
 DEMO = WORKSPACE / "data_lake/demo/activities"
 FIXTURES = DEMO / "fixtures"
@@ -116,6 +119,33 @@ def require_prior_batches(step: str) -> None:
             raise Exit(f"Land {batch} before running step {step}.")
 
 
+def dbt_command(
+    command: str,
+    *args: str,
+    project: Path,
+    database: Path,
+    target: Path,
+) -> list[str]:
+    return [
+        "env",
+        f"DUCKDB_PATH={database}",
+        f"DLT_LANDING_PATH={LANDING}",
+        str(BIN / "dbt"),
+        command,
+        *args,
+        "--project-dir",
+        str(project),
+        "--profiles-dir",
+        str(DBT_PROJECT),
+        "--target-path",
+        str(target),
+        "--log-path",
+        str(target.parent / "logs"),
+        "--no-send-anonymous-usage-stats",
+        "--no-use-colors",
+    ]
+
+
 @task
 def prepare(_context):
     """Prepare the fixed JSONL batches, profiling sample and anomaly fixtures."""
@@ -127,18 +157,174 @@ def prepare(_context):
     print(f"Fixtures ready at {FIXTURES}")
 
 
-@task
-def reset(_context):
+@task(
+    help={
+        "oracle": "Also clear the Activities Oracle table and its publication watermark"
+    }
+)
+def reset(_context, oracle=False):
     """Clear the activities source, landing and run state for a fresh rehearsal."""
     with demo_lock():
         if PENDING.exists():
             run_id = read_json(PENDING)["run_id"]
             if dag_state(run_id) in ("queued", "running"):
                 raise Exit(f"Airflow run {run_id} is still active.")
+        if oracle:
+            from airflow.dags.support.common.oracle import (
+                OracleSettings,
+                oracle_connection,
+            )
+
+            with oracle_connection(OracleSettings.from_env()) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "DELETE FROM publication_watermarks WHERE target_name = :name",
+                        name="rpt_activities",
+                    )
+                    cursor.execute("DELETE FROM rpt_activities")
+                connection.commit()
         for directory in (SOURCE, LANDING, STATE):
             if directory.exists():
                 shutil.rmtree(directory)
     print(f"Activities working state cleared. Fixtures are at {FIXTURES}")
+
+
+@task
+def scaffold(_context):
+    """Generate a scratch Activities project with Copier for the walkthrough."""
+    DEMO.mkdir(parents=True, exist_ok=True)
+    scratch = Path(mkdtemp(prefix="scaffold-", dir=DEMO))
+    output = scratch / "activities/dbt"
+    subprocess.run(
+        [
+            str(BIN / "copier"),
+            "copy",
+            "--defaults",
+            "-d",
+            "project_name=activities",
+            "-d",
+            "source_name=activities",
+            "-d",
+            "resource_name=activities",
+            "-d",
+            "resource_key=activity_id",
+            str(PROJECT_ROOT / "templates/dbt-project"),
+            str(output),
+        ],
+        check=True,
+    )
+    (scratch / "common").mkdir()
+    (scratch / "common/dbt").symlink_to(
+        DBT_PROJECT.parents[1] / "common/dbt", target_is_directory=True
+    )
+    print(f"Scratch project at {output}")
+
+
+@task
+def profile(_context):
+    """Profile the prepared sample with Testgen and fg-data-profiling."""
+    import duckdb
+
+    sample = FIXTURES / "profiling/activities.jsonl"
+    if not sample.is_file():
+        raise Exit("Run prepare to generate the profiling sample.")
+    if not (PROFILE_PROJECT / "dbt_packages/testgen").is_dir():
+        raise Exit(f"Run dbt deps --project-dir {PROFILE_PROJECT} to install Testgen.")
+    with demo_lock():
+        output = DEMO / "profiling"
+        output.mkdir(exist_ok=True)
+        database = output / "sample.duckdb"
+        with duckdb.connect(str(database)) as connection:
+            connection.execute(
+                "create or replace table activity_sample as "
+                "select * from read_json_auto(?)",
+                [str(sample)],
+            )
+        suggestion = """{% do testgen.get_test_suggestions(
+            api.Relation.create(
+                schema='main', identifier='activity_sample', type='table'),
+            tests=['uniqueness', 'accepted_values', 'range', 'string_length']) %}"""
+        testgen = dbt_command(
+            "compile",
+            "--quiet",
+            "--inline",
+            suggestion,
+            project=PROFILE_PROJECT,
+            database=database,
+            target=output / "target",
+        )
+        with (output / "testgen.yml").open("w", encoding="utf-8") as report:
+            subprocess.run(testgen, check=True, stdout=report)
+        print(f"Testgen suggestions at {output / 'testgen.yml'}")
+        subprocess.run(
+            [
+                "uv",
+                "run",
+                "--locked",
+                "--script",
+                str(PROJECT_ROOT / "tooling/profile_inventory.py"),
+                "--jsonl",
+                str(sample),
+                "--output-dir",
+                str(output),
+            ],
+            check=True,
+        )
+
+
+@task
+def conventions(_context):
+    """Show dbt-bouncer rejecting an omitted Oracle merge key, then passing."""
+    import yaml
+
+    if not (DBT_PROJECT / "dbt_packages/cyber_dbt").is_dir():
+        raise Exit(f"Run dbt deps --project-dir {DBT_PROJECT} to install cyber_dbt.")
+    DEMO.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=DEMO) as directory:
+        scratch = Path(directory) / "dbt"
+        shutil.copytree(
+            DBT_PROJECT,
+            scratch,
+            ignore=shutil.ignore_patterns("dbt_packages", "target", "logs"),
+        )
+        (scratch / "dbt_packages").symlink_to(
+            DBT_PROJECT / "dbt_packages", target_is_directory=True
+        )
+        properties = scratch / "models/reporting/_reporting__models.yml"
+        original = properties.read_text(encoding="utf-8")
+        changed = yaml.safe_load(original)
+        del changed["models"][0]["config"]["meta"]["publish"]["unique_key"]
+        parse = dbt_command(
+            "parse",
+            project=scratch,
+            database=scratch / "checks.duckdb",
+            target=scratch / "target",
+        )
+        bouncer = [str(BIN / "dbt-bouncer"), "run", "--only", "manifest_checks"]
+        env = {
+            **os.environ,
+            "DBT_PROJECT_DIR": str(scratch),
+            "DBT_BOUNCER_CACHE_DIR": str(scratch / "cache"),
+        }
+        properties.write_text(
+            yaml.safe_dump(changed, sort_keys=False), encoding="utf-8"
+        )
+        subprocess.run(parse, check=True, capture_output=True, text=True)
+        results = scratch / "checks.json"
+        failed = subprocess.run(
+            [*bouncer, "--output-file", str(results), "--output-format", "json"],
+            env=env,
+        )
+        if (
+            failed.returncode != 1
+            or not results.is_file()
+            or "Oracle merge requires meta.publish.unique_key"
+            not in results.read_text(encoding="utf-8")
+        ):
+            raise Exit("Expected dbt-bouncer to reject the missing Oracle merge key.")
+        properties.write_text(original, encoding="utf-8")
+        subprocess.run(parse, check=True, capture_output=True, text=True)
+        subprocess.run(bouncer, env=env, check=True)
 
 
 @task(help={"step": "Batch number from 0001 to 0003", "timeout": "Wait in seconds"})

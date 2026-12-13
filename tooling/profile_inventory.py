@@ -15,8 +15,14 @@ from data_profiling import ProfileReport
 DATA_LAKE = Path(__file__).resolve().parents[1] / "data_lake"
 
 
+def write_report(path: Path, title: str, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ProfileReport(data, title=title, progress_bar=False).to_file(path)
+    print(f"{path} ({len(data):,} rows)")
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate inventory profiling reports")
+    parser = argparse.ArgumentParser(description="Generate profiling reports")
     parser.add_argument("--database", type=Path, default=DATA_LAKE / "inventory.duckdb")
     parser.add_argument(
         "--landing-path", type=Path, default=DATA_LAKE / "landing/inventory"
@@ -24,7 +30,16 @@ def main() -> None:
     parser.add_argument(
         "--output-dir", type=Path, default=DATA_LAKE / "profiling/inventory"
     )
+    parser.add_argument("--jsonl", type=Path, help="Profile a prepared JSONL sample")
     args = parser.parse_args()
+
+    if args.jsonl:
+        with duckdb.connect() as connection:
+            sample = connection.read_json(str(args.jsonl)).df()
+        write_report(
+            args.output_dir / f"{args.jsonl.stem}.html", args.jsonl.stem, sample
+        )
+        return
 
     with duckdb.connect(str(args.database), read_only=True) as connection:
         stock = connection.sql(
@@ -49,14 +64,11 @@ def main() -> None:
     events = events.drop(
         columns=["load_date", "load_id", "_dlt_load_id", "_dlt_id"], errors="ignore"
     )
-    args.output_dir.mkdir(parents=True, exist_ok=True)
     for name, title, data in (
         ("landed-events", "Inventory landed events", events),
         ("current-stock", "Inventory current stock", stock),
     ):
-        path = args.output_dir / f"{name}.html"
-        ProfileReport(data, title=title, progress_bar=False).to_file(path)
-        print(f"{path} ({len(data):,} rows)")
+        write_report(args.output_dir / f"{name}.html", title, data)
 
 
 if __name__ == "__main__":

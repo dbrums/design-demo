@@ -1,0 +1,3 @@
+packages:
+  - package: kgmcquate/testgen
+    version: 1.0.3
