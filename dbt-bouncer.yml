@@ -47,10 +47,7 @@ manifest_checks:
   - name: check_lineage_source_cannot_be_used
     exclude: "^models/staging/"
   - name: check_lineage_permitted_upstream_models
-    include: "^models/intermediate/"
-    upstream_path_pattern: "^models/(staging|intermediate)/"
-  - name: check_lineage_permitted_upstream_models
-    include: "^models/reporting/"
+    include: "^models/(intermediate|reporting)/"
     upstream_path_pattern: "^models/(staging|intermediate|reporting)/"
   - name: check_model_has_no_upstream_dependencies
     include: "^models/(intermediate|reporting)/"

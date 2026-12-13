@@ -1,0 +1,264 @@
+# Demo walkthrough for a learning activity dashboard
+
+An EdTech company runs an app where students complete activities such as
+quizzes and practice exercises. Its Learning Analytics team wants a dashboard
+with the latest score for each activity. Zones 1 and 2 are both in scope from
+the first run. Learning Analytics starts with Winter results and later asks
+to compare them with Fall. A score belongs to the day the student completed
+the activity, even if the tablet uploads it later or a teacher corrects it.
+
+## Architecture in the story
+
+```mermaid
+flowchart TB
+    subgraph upstream["Learning platform"]
+        app["Students complete activities and teachers correct scores"]
+        app --> zone1[("Zone 1 PostgreSQL primary")]
+        app --> zone2[("Zone 2 PostgreSQL primary")]
+        zone1 --> zone1_read[("Zone 1 read replica")]
+        zone2 --> zone2_read[("Zone 2 read replica")]
+    end
+
+    subgraph pipeline["One Airflow reporting pipeline"]
+        ingest["dlt extracts new and updated activities"]
+        ingest --> lake[("Data lake retains JSONL")]
+        lake --> dbt["dbt builds and tests in DuckDB"]
+        dbt -->|Required tests pass| publish["Python publisher merges changes"]
+        publish --> oracle[("Oracle reporting tables")]
+    end
+
+    zone1_read --> ingest
+    zone2_read --> ingest
+    oracle --> dashboard["Learning Analytics dashboard"]
+```
+
+In the story, the app scores each quiz and saves the activity in the zone's
+PostgreSQL primary. Reporting would read from the zone replicas to keep that
+workload off the databases serving students and teachers. Learning Analytics
+would use the Oracle tables to power its dashboard.
+
+## What runs in the demo
+
+```mermaid
+flowchart LR
+    generate["Python generator run during preparation"] --> fixtures["Prepared JSONL batches"]
+    fixtures -->|Copy batches for this step| files["Local source folder"]
+    files --> dlt["dlt filesystem source"]
+    dlt --> lake[("Local JSONL data lake")]
+    lake --> dbt["dbt builds and tests in DuckDB"]
+    dbt -->|Required tests pass| publish["Python Oracle publisher"]
+    publish --> oracle[("Oracle tables")]
+    oracle --> verify["SQL queries"]
+```
+
+A Python script generates all the numbered JSONL batches ahead of time and
+stores them in `data_lake/demo/activities/fixtures/`. Rehearse with those
+files and reuse them for the live demo. Steps that ingest new data copy their
+batches, such as `batch-0001.jsonl`, into `activities_source_data/` under their
+original filenames. The rows stand in for what the replicas would expose in
+that run.
+One Airflow pipeline uses dlt to read new files by filename and land the
+records under `data_lake/landing/activities/` on the local filesystem. Landed
+batches are immutable. Replay reads the original files from their completed
+loads in the lake.
+
+DuckDB uses `updated_at` to keep the latest activity within each zone. dbt tests
+the combined state before the Python publisher sends changes to Oracle. The
+live walkthrough queries Oracle to show the records and averages that
+Learning Analytics would see in the dashboard.
+
+**Implementation note for the demo.** Update `_run_options` in the shared
+Airflow pipeline builder so manual replays publish to Oracle by default
+after a successful dbt build and required tests. Today, a replay needs
+`publish: true` to opt in. Update the shared replay tests and the recovery
+runbook when this change is implemented.
+[Shared pipeline builder](airflow/dags/support/common/pipeline.py)
+
+## Activity schema
+
+| Field | Meaning |
+| --- | --- |
+| `activity_id` | GUID identifying the activity. The reporting team initially assumes it is globally unique. The collision reveals that uniqueness is guaranteed within each zone. |
+| `zone` | Integer zone identifier, either `1` or `2`. |
+| `activity_type` | Either `quiz` or `practice`. |
+| `activity_subtype` | String code. Quizzes use `A` or `B`, and practice activities use `C` or `D`. |
+| `testing_window` | Either `Fall` or `Winter`. An activity keeps its original window through score corrections. Batch 1 has both windows. All later source files contain only Winter rows. |
+| `score` | Floating-point score from 0.0 through 100.0. |
+| `completed_at` | When the student completed the activity. |
+| `loaded_at` | When the activity was first saved in PostgreSQL. |
+| `updated_at` | When the activity was last saved in PostgreSQL. It starts at `loaded_at` and advances when the record is updated. |
+
+The generated timestamps represent what the app and PostgreSQL would record.
+The student finishes the activity before PostgreSQL saves it, so
+`completed_at` is earlier than `loaded_at` or equal at the recorded precision.
+An online upload normally leaves a short gap. Quiz 3 has a 21-hour gap because
+the tablet held the answers until it could reconnect. The dbt models group
+scores by completion date. The data lake's completion record supplies a
+separate landing time for monitoring.
+
+## The source changes we'll follow
+
+The first batch combines archived Fall results and new Winter results.
+These are its three focus records, in order Quiz 1, Quiz 2, and the Fall quiz.
+All focus records are quizzes of subtype `A`.
+
+```jsonl
+{"activity_id":"331a0944-56a2-5a77-9687-b96f5d950cb7","zone":1,"activity_type":"quiz","activity_subtype":"A","testing_window":"Winter","score":70.0,"completed_at":"2027-01-11T09:00:00Z","loaded_at":"2027-01-11T09:00:00Z","updated_at":"2027-01-11T09:00:00Z"}
+{"activity_id":"b8b8eb61-3375-5ec3-9154-ee382f083baf","zone":2,"activity_type":"quiz","activity_subtype":"A","testing_window":"Winter","score":80.0,"completed_at":"2027-01-11T09:05:00Z","loaded_at":"2027-01-11T09:05:00Z","updated_at":"2027-01-11T09:05:00Z"}
+{"activity_id":"e45b704d-a4c2-52dc-88b5-e3a21e08b4c4","zone":1,"activity_type":"quiz","activity_subtype":"A","testing_window":"Fall","score":76.0,"completed_at":"2026-10-19T10:00:00Z","loaded_at":"2027-01-11T09:10:00Z","updated_at":"2027-01-11T09:10:00Z"}
+```
+
+Quiz 3 uses GUID `82d9170b-2d7c-5e76-8ffb-8dd1a99799dd`. Quiz 4 is a
+different activity that shares Quiz 1's GUID. The example in Batch 4 uses
+GUID `543b807d-06b5-50ef-9e5d-c87a9ee5e0c9`. Times are UTC. October dates
+are in 2026 and January and February dates are in 2027.
+
+| Step | Batch(es) processed | Zone | Activity | Window | Score | Completed | Loaded | Updated | Issue or change introduced |
+| --- | --- | --- | --- | --- | ---: | --- | --- | --- | --- |
+| 1 | `batch-0001.jsonl` | 1 | Quiz 1 | Winter | 70.0 | Jan 11, 09:00 | Jan 11, 09:00 | Jan 11, 09:00 | First successful load. |
+| 1 | `batch-0001.jsonl` | 2 | Quiz 2 | Winter | 80.0 | Jan 11, 09:05 | Jan 11, 09:05 | Jan 11, 09:05 | Zone 2 is active from the start. |
+| 1 | `batch-0001.jsonl` | 1 | Fall quiz | Fall | 76.0 | Oct 19, 10:00 | Jan 11, 09:10 | Jan 11, 09:10 | Lands in JSONL. The Winter-only model filters it out. |
+| 2 | `batch-0002.jsonl` | 1 | Quiz 1 | Winter | 85.0 | Jan 11, 09:00 | Jan 11, 09:00 | Jan 12, 09:00 | Routine score correction. |
+| 2 | `batch-0002.jsonl` | 1 | Quiz 3 | Winter | 95.0 | Jan 11, 15:00 | Jan 12, 12:00 | Jan 12, 12:00 | Late upload from an offline tablet. |
+| 3 | `batch-0003.jsonl` | 2 | Quiz 4 | Winter | 60.0 | Jan 8, 11:00 | Jan 13, 09:00 | Jan 13, 09:00 | Legacy import reuses Quiz 1's GUID. |
+| 5 | `batch-0004.jsonl` | 2 | Example new quiz | Winter | 0.0 | Feb 5, 09:00 | Feb 5, 09:00 | Feb 5, 09:00 | In the score anomaly case, a scoring bug turns 80.0 into 0.0. |
+
+| Replay | Retained source batches processed |
+| --- | --- |
+| After Batch 3, rebuild and publish with the corrected key and the Winter-only filter | Batches 1–3. |
+| After the rebuild, publish Fall results and check the merge condition | Batch 1 only. |
+| Step 4, publish the Python aggregate | Batches 1–3. |
+
+Each normal batch has 1,000 records, with 500 per zone including the focus
+records. Fill the rest with ordinary activities using unique GUIDs, all four
+valid type and subtype pairs, and varied scores and completion times. Use
+background rows from several batches for Testgen and fg-data-profiling.
+Filter the live activity queries to the focus GUIDs.
+
+## Walkthrough
+
+### 1. Batch 1 publishes Winter scores for both zones
+
+Scaffold the dbt project with Copier and point out how it selects completed
+loads. Open the fg-data-profiling report on the generated activities and
+review a Testgen suggestion. The grading rules support checking for scores
+from 0.0 to 100.0, even if the sample has a narrower range. Use dbt-bouncer to
+show what happens if we omit the Oracle merge key from the model configuration.
+Restore it before running the pipeline.
+
+Learning Analytics asks for Winter results, so dbt filters to
+`testing_window = 'Winter'`. On Monday, copy batch `0001` into the source
+folder and run the pipeline. Follow Quiz 1 from the local source file through
+dlt to the retained JSONL and its completion record in the data lake. Show
+that the Fall quiz is in landing. Open the DuckDB result and dbt test output,
+then query Oracle for the Winter results, **Quiz 1 at 70.0 and Quiz 2 at
+80.0**.
+
+### 2. Batch 2 corrects a score and adds a late upload
+
+On Tuesday, a teacher fixes Quiz 1's score. The same batch includes Quiz 3,
+which a student downloaded while connected and finished at 15:00 UTC Monday
+with no internet access. The app saved the answers and completion time on
+the tablet. When it reconnected at 12:00 UTC Tuesday, the app uploaded the
+answers and PostgreSQL saved the activity. Moodle's mobile app supports this
+pattern for eligible quizzes. [Moodle offline quiz attempts](https://docs.moodle.org/404/en/Quiz_offline_attempts)
+
+Copy in batch `0002` and show the incremental dbt build and Oracle merge.
+Oracle updates Quiz 1 to **85.0** and inserts Quiz 3 at **95.0**. Quiz 3
+appears under Monday's completion date, 21 hours before its Tuesday
+`loaded_at`.
+
+### 3. Batch 3 fails the cross-zone ID audit
+
+The initial source contract promised global activity IDs, so the Oracle model
+used `activity_id` as its reporting key. An importer gives legacy activities
+stable GUIDs derived from their old record numbers. Zone 2 imports Quiz 4,
+whose old record number matches Quiz 1's in zone 1. The importer uses the same
+rule in both zones, so two different activities get the same GUID. The source
+team confirms that each zone guarantees uniqueness only within its own database.
+
+Copy in batch `0003`. The new batch looks unique on its own. The dbt audit
+checks the combined current records in DuckDB and flags both rows before the
+reporting merge. Show where the run stopped and query Oracle for the last
+validated scores. This is the write–audit–publish example.
+
+Derive the reporting key from `(zone, activity_id)`. Add required tests for
+the new key's uniqueness and non-null values. Point the demo pipeline at a
+fresh DuckDB file and a clean Oracle table under the new key. Replay the
+completed loads for Batches 1–3 with the Winter-only filter in place. The
+replay publishes the rebuilt scores after the required tests pass.
+
+Query Oracle for **Quiz 1 at 85.0, Quiz 2 at 80.0, Quiz 3 at 95.0, and Quiz 4
+at 60.0**. Point out the two zones for the shared GUID and the retained load
+IDs used in the rebuild.
+
+### Replay Batch 1 to add the Fall results
+
+After the full rebuild, Learning Analytics asks to compare Fall and Winter.
+Remove the Winter-only filter and keep `testing_window` for reporting.
+Batch 1 is the only load with Fall records, so replay it alone against the
+rebuilt demo DuckDB and publish the result to Oracle.
+
+| Incoming from Batch 1 | Current DuckDB before replay | Result with the merge condition |
+| --- | --- | --- |
+| Fall quiz at 76.0 | No matching activity | Inserts the Fall quiz at 76.0. |
+| Winter Quiz 1 at 70.0 with Monday's `updated_at` | Quiz 1 at 85.0 with Tuesday's `updated_at` | The row matches. The condition `incoming.updated_at > stored.updated_at` is false, so the score stays at 85.0. |
+
+Query Oracle to show the Fall quiz at **76.0** and Quiz 1 at **85.0**. Explain
+how DuckDB's `merge_update_condition` keeps the newer score.
+
+### 4. Add the Python aggregate and publish
+
+Learning Analytics hands over its notebook. Add a dbt Python model that
+aggregates scores from the existing activity reporting model. Reprocess
+Batches 1–3 and publish the aggregate to Oracle.
+
+### 5. Batch 4 triggers an Elementary warning
+
+Use the prepared history and copy in `batch-0004.jsonl` for the selected
+scenario. Run each option against the same starting history. Lead with
+the score distribution case. The batch is fresh, the row count looks normal,
+and the scores pass the required range test. Elementary still warns about
+a change in the scores the analysts will use.
+
+| Case | What happens upstream | What to show |
+| --- | --- | --- |
+| **`score`** | A scoring release in zone 2 drops the fractional part before converting scores to a percentage. A student with 8 correct answers out of 10 receives 0.0 instead of 80.0. | Compare score distributions for zone 2 quiz A before and after the release. The same number of records arrive and every score is in range. Show the jump in zero scores that triggers Elementary's `zero_percent` warning and the drop in the analysts' average. |
+| **`volume`** | The zone 2 replica was paused during maintenance and left paused. The primary keeps saving activities and the replica still serves queries against its older data. | Copy in the prepared batch with only zone 1's 500 rows. Overall freshness passes while Elementary flags the drop from about 1,000 to 500. Show the held-back zone 2 records in the prepared fixtures. |
+| **`lag`** | The zone 2 replica falls behind and catches up before the end of the day. The usual number of rows arrive, several hours late. | Copy in the prepared batch with the usual number of rows and earlier `updated_at` values for zone 2. Have dbt calculate the daily 95th percentile of the time from `updated_at` to first landing and Elementary monitor it by zone. Compare `completed_at` with `loaded_at` to measure the earlier delay from offline uploads. |
+| **`mix`** | A release labels practice subtype C as quiz subtype A. Both type and subtype pairs are valid and the total number of activities stays steady. | Show the counts by `activity_type` and `activity_subtype` within the affected zone. Elementary's dimension anomaly test catches the shift, and Learning Analytics can see why the quiz A average moved. |
+| **`corrections`** | A faulty regrade job changes far more existing scores than usual. | Monitor the daily share of newly landed records that revise a previously seen activity. A planned regrade can produce the same spike, so the warning gives the team a reason to investigate. |
+
+Run these checks as warnings. The earlier ID audit stopped publication when
+the reporting key was invalid.
+
+## Step through the demo with Invoke
+
+For the demo implementation, add `invoke` to the project's locked development
+dependencies and define the task collection in `demo_tasks.py`. The tasks call
+the generator and Airflow directly. Preparation generates the fixtures, and
+the walkthrough tasks copy the selected files into the source folder and
+trigger the same pipeline. Run the commands from the repository root. List
+the tasks with `uv run --locked invoke -c demo_tasks --list`.
+[Invoke task collections](https://docs.pyinvoke.org/en/stable/concepts/loading.html)
+
+| Command | What to do or show |
+| --- | --- |
+| `uv run --locked invoke -c demo_tasks prepare` | Generate all walkthrough batches, the profiling sample, and the Elementary baseline and anomaly batches in the fixture folder before rehearsal. |
+| `uv run --locked invoke -c demo_tasks reset` | Restore the initial models, including the original key and Winter-only filter. Reset the demo source, dlt state, landing area, DuckDB, and Oracle targets. Reuse the prepared fixtures. |
+| `uv run --locked invoke -c demo_tasks scaffold` | Show the Copier scaffold in a scratch directory. |
+| `uv run --locked invoke -c demo_tasks profile` | Open the fg-data-profiling report and review Testgen's suggestions. |
+| `uv run --locked invoke -c demo_tasks conventions` | Show the missing merge-key failure with dbt-bouncer, restore the key, and rerun. |
+| `uv run --locked invoke -c demo_tasks run --step=0001` | Copy in Batch 1 and run through Oracle. Repeat with `--step=0002` to show the late upload and score correction. |
+| `uv run --locked invoke -c demo_tasks run --step=0003` | Copy in Batch 3, show the expected key audit failure, and query the current Oracle results. |
+| `uv run --locked invoke -c demo_tasks replay` | After the key fix, rebuild from Batches 1–3 with the Winter-only filter and publish the corrected results to the clean Oracle target. |
+| `uv run --locked invoke -c demo_tasks replay-stale` | After the full rebuild, remove the Winter-only filter and replay Batch 1 against the rebuilt demo DuckDB. Query Oracle for the Fall quiz at 76.0 and Quiz 1 at 85.0. |
+| `uv run --locked invoke -c demo_tasks replay` | After adding the Python model, reprocess Batches 1–3 and publish the aggregate. |
+| `uv run --locked invoke -c demo_tasks anomaly --case=score` | Start from the prepared history and copy in Batch 4 for the selected case. The other cases are `volume`, `lag`, `mix`, and `corrections`. |
+
+For Elementary, seed 21 normal days with distinct simulated load completion
+dates and roughly 500 newly landed records per zone each day. Vary the daily
+counts, score distributions, activity mix, landing delays, and correction
+rates. Evaluate each scenario after the expected delivery window. Count each
+`(zone, activity_id, updated_at)` once on its first successful landing day so
+a retry or replay leaves the training history intact.
