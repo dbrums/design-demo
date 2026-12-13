@@ -6,3 +6,5 @@
       path: "{{ env_var('DUCKDB_PATH') }}"
       schema: main
       threads: 1
+      settings:
+        TimeZone: UTC

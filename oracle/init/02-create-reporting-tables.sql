@@ -139,4 +139,12 @@ CREATE TABLE rpt_activity_score_summary (
     average_score BINARY_DOUBLE
 );
 
+CREATE TABLE rpt_activities_anomaly AS
+    SELECT * FROM rpt_activities_by_zone WHERE 1 = 0;
+ALTER TABLE rpt_activities_anomaly ADD PRIMARY KEY (activity_pk);
+
+CREATE TABLE rpt_activity_score_anomaly AS
+    SELECT * FROM rpt_activity_score_summary WHERE 1 = 0;
+ALTER TABLE rpt_activity_score_anomaly ADD PRIMARY KEY (activity_score_summary_pk);
+
 EXIT

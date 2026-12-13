@@ -212,12 +212,15 @@ def reset(_context, oracle=False):
                 with connection.cursor() as cursor:
                     cursor.execute(
                         "DELETE FROM publication_watermarks WHERE target_name IN "
-                        "('rpt_activities', 'rpt_activities_by_zone')",
+                        "('rpt_activities', 'rpt_activities_by_zone', "
+                        "'rpt_activities_anomaly')",
                     )
                     cursor.execute("DELETE FROM rpt_activities")
                     for table in (
                         "rpt_activities_by_zone",
                         "rpt_activity_score_summary",
+                        "rpt_activities_anomaly",
+                        "rpt_activity_score_anomaly",
                     ):
                         cursor.execute(
                             "SELECT 1 FROM user_tables WHERE table_name = :name",
@@ -444,6 +447,17 @@ def run_step(action: str, conf: dict, timeout: int) -> None:
         raise Exit(f"Batch 3 should fail the GUID audit. Check Airflow run {run_id}.")
     elif outcome == "failed":
         raise Exit(f"Check Airflow run {run_id} and its result at {result_path}.")
+    if case := conf.get("anomaly_case"):
+        from tooling.activities_demo.anomalies import CASES
+
+        warnings = [
+            row["unique_id"].split(".")[2]
+            for row in transform_results(artifacts)
+            if row["status"] == "warn"
+        ]
+        if CASES[case] not in warnings:
+            raise Exit(f"Expected {CASES[case]} to warn. See {result_path}.")
+        print(f"Elementary warned for {case}, and Oracle publication succeeded.")
 
 
 def replay_conf(load_ids: list[str], model: str) -> dict:
@@ -538,3 +552,60 @@ def replay_stale(_context, load_id, timeout=120):
         if model == "zone_winter":
             model = "zone_all"
         run_step("replay-stale", replay_conf([load_id.strip()], model), timeout)
+
+
+@task(help={"case": "score, volume, lag, mix or corrections"})
+def anomaly(_context, case="score", timeout=180):
+    """Land Batch 4 against a fresh history and publish with an Elementary warning."""
+    from tooling.activities_demo.anomalies import (
+        CASES,
+        clear_oracle_targets,
+        seed_history,
+    )
+
+    if case not in CASES:
+        raise Exit(f"Choose an anomaly case from {', '.join(CASES)}.")
+    if timeout <= 0:
+        raise Exit("Supply a positive --timeout.")
+    if not (DBT_PROJECT / "dbt_packages/elementary").is_dir():
+        raise Exit(f"Run dbt deps --project-dir {DBT_PROJECT} to install Elementary.")
+
+    action = f"anomaly-{case}"
+    with demo_lock():
+        if PENDING.exists():
+            pending = read_json(PENDING)
+            if pending.get("action") != action:
+                raise Exit(f"Resume the pending run for {pending.get('action')} first.")
+        else:
+            require_idle()
+            fixture = FIXTURES / "anomalies" / case / "batch-0004.jsonl"
+            if not fixture.is_file():
+                raise Exit("Run prepare to generate the anomaly fixtures.")
+            clock = read_json(FIXTURES / "history/clock.json")
+            pending = {
+                "action": action,
+                "run_id": f"activities-{action}-{uuid4().hex}",
+                "conf": {
+                    "activities_model": "anomaly",
+                    "anomaly_case": case,
+                    "anomaly_evaluate_at": clock["evaluate_at"],
+                    "anomaly_arrived_at": clock["batch_4_arrival"],
+                },
+            }
+            write_json(PENDING, pending)
+
+        run_id = pending["run_id"]
+        if dag_state(run_id) == "None":
+            workspace = STATE / "anomaly" / case
+            prepared = workspace / run_id
+            if not prepared.exists():
+                if workspace.exists():
+                    shutil.rmtree(workspace)
+                seed_history(workspace, FIXTURES, DBT_PROJECT)
+                shutil.copyfile(
+                    FIXTURES / "anomalies" / case / "batch-0004.jsonl",
+                    workspace / "source/batch-0004.jsonl",
+                )
+                prepared.touch()
+            clear_oracle_targets()
+        run_step(action, pending["conf"], timeout)

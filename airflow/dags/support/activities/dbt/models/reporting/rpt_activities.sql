@@ -1,5 +1,10 @@
-{% set use_zone_key = activities_model_version() != 'guid_winter' %}
-{{ config(alias='rpt_activities_by_zone' if use_zone_key else 'rpt_activities') }}
+{% set version = activities_model_version() %}
+{% set use_zone_key = version != 'guid_winter' %}
+{% if version == 'anomaly' %}
+    {{ config(alias='rpt_activities_anomaly') }}
+{% elif use_zone_key %}
+    {{ config(alias='rpt_activities_by_zone') }}
+{% endif %}
 
 select
     {{ 'activity_pk' if use_zone_key else 'activity_id' }} as activity_pk,

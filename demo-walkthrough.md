@@ -270,11 +270,32 @@ order by activity_date, zone, testing_window;
 
 ### 5. Batch 4 triggers an Elementary warning
 
-Use the prepared history and copy in `batch-0004.jsonl` for the selected
-scenario. Run each option against the same starting history. Lead with
-the score distribution case. The batch is fresh, the row count looks normal,
-and the scores pass the required range test. Elementary still warns about
-a change in the scores the analysts will use.
+Start with the score distribution case.
+
+```sh
+uv run --locked --env-file .env invoke -c demo_tasks anomaly --case=score
+```
+
+Invoke lands the same 21 prepared days for each case, builds the starting
+DuckDB state, and releases that case's `batch-0004.jsonl` into the Activities
+DAG. dlt records the actual completion times for freshness. The demo maps
+those loads to the prepared arrival times for Elementary and evaluates them
+on February 6, 2027. Each case rebuilds its own local workspace and clears the
+two anomaly-only Oracle targets before running. The prior walkthrough's
+detail and summary are available under their original names.
+
+The score batch is fresh, the row count looks normal, and the scores pass
+the required range test. In the Airflow `transform` task, look for
+`activities_zero_score_spike`. The `publish` task still succeeds. Query
+`reporting.rpt_activities_anomaly` and `reporting.rpt_activity_score_anomaly`
+in Oracle to show what was published. The stored Elementary result is in the
+case DuckDB file at
+`data_lake/demo/activities/state/anomaly/score/activities.duckdb`.
+
+```sql
+select bucket_start, value as zero_percent, average as baseline_zero_percent
+from dbt_test__audit.activities_zero_score_spike;
+```
 
 | Case | What happens upstream | What to show |
 | --- | --- | --- |
@@ -289,9 +310,9 @@ the reporting key was invalid.
 
 ## Step through the demo with Invoke
 
-Run the commands from the repository root. The implemented steps cover
-the three numbered batches, both recovery replays, and the Python handoff.
-The table also lists the Elementary rehearsal planned for Phase 6.
+Run the commands from the repository root. The implemented steps cover the
+three numbered batches, both recovery replays, the Python handoff, and the
+Elementary rehearsal.
 
 For a local rehearsal, install both locked environments and start Airflow in
 its own terminal.
@@ -308,12 +329,13 @@ uv run --project airflow --locked --env-file .env airflow standalone
 ```
 
 Start the local Oracle service with `docker compose up -d oracle`. Fresh
-volumes create all three Activities tables. For an existing volume, apply
-each migration once if its table is missing. The publication watermarks
-table must already exist.
+volumes create the Activities tables, including the two anomaly targets. For
+an existing volume, apply each migration once if its tables are missing. The
+publication watermarks table must already exist.
 [Initial table migration](oracle/migrations/008_create_activities.sql) ·
 [Revised table migration](oracle/migrations/009_create_activities_by_zone.sql) ·
-[Score summary migration](oracle/migrations/010_create_activity_score_summary.sql)
+[Score summary migration](oracle/migrations/010_create_activity_score_summary.sql) ·
+[Anomaly targets migration](oracle/migrations/011_create_activities_anomaly_targets.sql)
 
 ```sh
 docker compose exec -T oracle sqlplus -s '/ as sysdba' \
@@ -322,6 +344,8 @@ docker compose exec -T oracle sqlplus -s '/ as sysdba' \
   < oracle/migrations/009_create_activities_by_zone.sql
 docker compose exec -T oracle sqlplus -s '/ as sysdba' \
   < oracle/migrations/010_create_activity_score_summary.sql
+docker compose exec -T oracle sqlplus -s '/ as sysdba' \
+  < oracle/migrations/011_create_activities_anomaly_targets.sql
 ```
 
 Use the same Airflow configuration in the terminal running Invoke. To keep
@@ -350,9 +374,9 @@ the same Activities tables and detail watermarks within the configured
 Oracle database.
 Use `reset --oracle` with the demo Oracle credentials for a fresh rehearsal
 after publishing. It clears the Activities tables and detail checkpoints,
-removes the released files, landing dataset, and both DuckDB files, and
-restores the initial GUID and Winter-only model. Prepared fixtures remain
-available for reuse.
+removes the released files, landing data, and DuckDB files for the main demo
+and the anomaly cases, and restores the initial GUID and Winter-only model.
+Prepared fixtures remain available for reuse.
 [Invoke collection](demo_tasks.py)
 
 | Command | What to do or show |
@@ -367,7 +391,7 @@ available for reuse.
 | `uv run --locked invoke -c demo_tasks replay --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"` | Switch to the zone key, rebuild from Batches 1–3 with the Winter-only filter, and query `reporting.rpt_activities_by_zone`. |
 | `uv run --locked invoke -c demo_tasks replay-stale --load-id="$BATCH1_LOAD_ID"` | Include both windows and replay Batch 1 against the rebuilt DuckDB. Query the revised table for the Fall quiz at 76.0 and Quiz 1 at 85.0. |
 | `uv run --locked invoke -c demo_tasks replay --with-aggregate --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"` | Enable the Python model, replay Batches 1–3 with both windows, and publish the detail and score summary. The summary stays enabled for later runs until reset. |
-| `uv run --locked invoke -c demo_tasks anomaly --case=score` | Start from the prepared history and copy in Batch 4 for the selected case. The other cases are `volume`, `lag`, `mix`, and `corrections`. |
+| `uv run --locked --env-file .env invoke -c demo_tasks anomaly --case=score` | Start from the prepared history and copy in Batch 4 for the selected case. The other cases are `volume`, `lag`, `mix`, and `corrections`. |
 
 For Elementary, seed 21 normal days with distinct simulated load completion
 dates and roughly 500 newly landed records per zone each day. Vary the daily

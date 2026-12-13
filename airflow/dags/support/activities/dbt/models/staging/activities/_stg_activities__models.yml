@@ -2,7 +2,33 @@ version: 2
 
 models:
   - name: stg_activities
-    description: Activity versions from the selected completed loads.
+    description: Activity versions from completed loads, with their first arrival and selection status.
+    data_tests:
+      - elementary.volume_anomalies:
+          name: activities_volume_drop
+          arguments:
+            <<: &daily
+              timestamp_column: first_arrived_at
+              time_bucket: {period: day, count: 1}
+              training_period: {period: day, count: 14}
+              detection_period: {period: day, count: 1}
+              anomaly_sensitivity: 3
+              exclude_detection_period_from_training: true
+            anomaly_direction: drop
+          config:
+            enabled: "{{ env_var('ACTIVITIES_ANOMALY_CASE', '') == 'volume' }}"
+            severity: warn
+            store_failures: true
+      - elementary.dimension_anomalies:
+          name: activities_mix_change
+          arguments:
+            <<: *daily
+            dimensions: [activity_type, activity_subtype]
+            where_expression: zone = 2
+          config:
+            enabled: "{{ env_var('ACTIVITIES_ANOMALY_CASE', '') == 'mix' }}"
+            severity: warn
+            store_failures: true
     columns:
       - name: activity_version_pk
         data_type: varchar
@@ -33,7 +59,19 @@ models:
                 values: [Fall, Winter]
       - name: score
         data_type: double
-        data_tests: [not_null]
+        data_tests:
+          - not_null
+          - elementary.column_anomalies:
+              name: activities_zero_score_spike
+              arguments:
+                <<: *daily
+                column_anomalies: [zero_percent]
+                anomaly_direction: spike
+                where_expression: zone = 2 and activity_type = 'quiz' and activity_subtype = 'A'
+              config:
+                enabled: "{{ env_var('ACTIVITIES_ANOMALY_CASE', '') == 'score' }}"
+                severity: warn
+                store_failures: true
       - name: completed_at
         data_type: timestamp with time zone
         data_tests: [not_null]
@@ -42,4 +80,10 @@ models:
         data_tests: [not_null]
       - name: updated_at
         data_type: timestamp with time zone
+        data_tests: [not_null]
+      - name: first_arrived_at
+        data_type: timestamp
+        data_tests: [not_null]
+      - name: is_selected
+        data_type: boolean
         data_tests: [not_null]

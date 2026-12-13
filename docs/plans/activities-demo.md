@@ -234,6 +234,25 @@ publication to reflect the complete current set of groups on each build.
 publication succeeds. Rehearse the other documented cases from the same
 baseline. A retry or replay preserves first-arrival counts and the baseline.
 
+Verified in isolated Airflow and Oracle with Elementary 0.26.1. Each case
+landed the same 21 baseline days, raised its expected warning for February 5,
+2027, passed the required tests, and published the activity detail and score
+summary to the anomaly-only Oracle targets. dbt-bouncer passed all 209 checks.
+
+| Case | Observed in the rehearsal |
+| --- | --- |
+| Score | Zone 2 quiz A reached 100% zero scores against a 2.5% baseline. |
+| Volume | Arrivals fell from an average of 1,000 to 500. |
+| Lag | Zone 2's daily 95th-percentile lag rose from about 0.82 hours to 5.97 hours. |
+| Mix | Zone 2 quiz A rose to 231 against an average of about 127, and practice C fell to zero. Elementary flagged quiz A. |
+| Corrections | Zone 2's correction share reached 60% against a 2.67% baseline. |
+
+Replaying only the completed corrections load left the dlt completion markers,
+daily arrival counts, and stored Elementary warning unchanged. Redelivering an
+activity version under a new load ID also preserved its first arrival in the
+model regression test.
+
+[Anomaly Oracle targets migration](../../oracle/migrations/011_create_activities_anomaly_targets.sql) ·
 [Existing Elementary pilot](../../tooling/inventory_anomaly/run.py)
 
 ## Phase 7. Rehearse on the demo server

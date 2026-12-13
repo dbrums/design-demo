@@ -72,3 +72,45 @@ models:
       - name: average_score
         data_type: double
         data_tests: [not_null]
+  - name: rpt_activity_arrival_metrics
+    description: Daily 95th-percentile arrival lag and correction percentage by zone for Elementary.
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: activity_arrival_pk
+        data_type: varchar
+        data_tests: [not_null, unique]
+      - name: zone
+        data_type: integer
+      - name: arrival_day_at
+        data_type: timestamp
+      - name: lag_p95_hours
+        data_type: double
+        data_tests:
+          - elementary.column_anomalies:
+              name: activities_arrival_lag_spike
+              arguments: &daily_spike
+                timestamp_column: arrival_day_at
+                column_anomalies: [average]
+                where_expression: zone = 2
+                time_bucket: {period: day, count: 1}
+                training_period: {period: day, count: 14}
+                detection_period: {period: day, count: 1}
+                anomaly_sensitivity: 3
+                anomaly_direction: spike
+                exclude_detection_period_from_training: true
+              config:
+                enabled: "{{ env_var('ACTIVITIES_ANOMALY_CASE', '') == 'lag' }}"
+                severity: warn
+                store_failures: true
+      - name: correction_pct
+        data_type: double
+        data_tests:
+          - elementary.column_anomalies:
+              name: activities_correction_share_spike
+              arguments: *daily_spike
+              config:
+                enabled: "{{ env_var('ACTIVITIES_ANOMALY_CASE', '') == 'corrections' }}"
+                severity: warn
+                store_failures: true

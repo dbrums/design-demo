@@ -176,3 +176,22 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
     assert summary == expected
     assert {row[2] for row in summary} == {"Fall", "Winter"}
     assert sum(row[3] for row in summary) == 2999
+
+    def quiz_versions():
+        with duckdb.connect(str(rebuilt), read_only=True) as connection:
+            return connection.execute(
+                """
+                select score, first_arrived_at, is_selected
+                from staging.stg_activities
+                where activity_id = ? and zone = 1
+                order by updated_at
+                """,
+                [QUIZ_1],
+            ).fetchall()
+
+    before = quiz_versions()
+    shutil.copyfile(fixtures / "batch-0001.jsonl", fixtures / "batch-0004.jsonl")
+    redelivered = land(4)
+    build([redelivered], model="zone_all_with_aggregate", db=rebuilt)
+    assert quiz_versions() == [(70.0, before[0][1], True), (85.0, before[1][1], False)]
+    assert by_zone(QUIZ_1) == winter

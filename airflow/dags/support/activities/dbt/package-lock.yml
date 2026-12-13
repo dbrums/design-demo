@@ -1,4 +1,10 @@
 packages:
   - local: ../../common/dbt
     name: cyber_dbt
-sha1_hash: c4e6b3b2e10e74964564d70bd6044df20c4e379f
+  - name: elementary
+    package: elementary-data/elementary
+    version: 0.26.1
+  - name: dbt_utils
+    package: dbt-labs/dbt_utils
+    version: 1.4.2
+sha1_hash: 89ba7c39d451e538437dc1afb33a1930795be819
