@@ -28,8 +28,10 @@ STATE = DEMO / "state"
 SOURCE = WORKSPACE / "activities_source_data"
 LANDING = WORKSPACE / "data_lake/landing/activities"
 PENDING = STATE / "pending.json"
+MODEL_VERSION = STATE / "model_version"
 DAG_ID = "activities_ingest"
 STEPS = ("0001", "0002", "0003")
+BATCHES = tuple(f"batch-{step}.jsonl" for step in STEPS)
 
 
 @contextmanager
@@ -107,16 +109,51 @@ def release(batch: str) -> None:
         temporary.replace(target)
 
 
-def require_prior_batches(step: str) -> None:
-    completed = set()
-    for path in (STATE / "receipts").glob("*.json"):
-        record = read_json(path)
-        if record["load_ids"]:
-            completed.add(record["batch"])
-    for prior in STEPS[: STEPS.index(step)]:
-        batch = f"batch-{prior}.jsonl"
-        if batch not in completed:
-            raise Exit(f"Land {batch} before running step {step}.")
+def demo_runs() -> Iterator[dict]:
+    return map(read_json, (STATE / "runs").glob("*.json"))
+
+
+def active_model() -> str:
+    return (
+        MODEL_VERSION.read_text().strip() if MODEL_VERSION.exists() else "guid_winter"
+    )
+
+
+def transform_results(artifacts: list[Path]) -> list[dict]:
+    results = [
+        path / "run_results.json"
+        for path in artifacts
+        if path.parent.name.startswith("transform_try_")
+        and (path / "run_results.json").is_file()
+    ]
+    if not results:
+        return []
+    latest = max(results, key=lambda path: int(path.parents[1].name.split("_")[-1]))
+    return read_json(latest)["results"]
+
+
+def guid_audit_failed(results: list[dict]) -> bool:
+    failed = [
+        result
+        for result in results
+        if result["status"] not in {"success", "pass", "warn"}
+    ]
+    return (
+        len(failed) == 1
+        and failed[0]["status"] == "fail"
+        and failed[0]["unique_id"].startswith(
+            "test.activities.unique_rpt_activities_activity_pk."
+        )
+    )
+
+
+def require_idle() -> None:
+    for state in ("queued", "running"):
+        output = airflow("dags", "list-runs", DAG_ID, "--state", state, "-o", "json")
+        # Airflow may print diagnostic lines before the JSON array.
+        payload = output[output.index("\n[") + 1 :] if "\n[" in output else output
+        if json.loads(payload):
+            raise Exit(f"Wait for the {state} Activities run before replaying.")
 
 
 def dbt_command(
@@ -157,11 +194,7 @@ def prepare(_context):
     print(f"Fixtures ready at {FIXTURES}")
 
 
-@task(
-    help={
-        "oracle": "Also clear the Activities Oracle table and its publication watermark"
-    }
-)
+@task(help={"oracle": "Also clear both Activities Oracle tables and their watermarks"})
 def reset(_context, oracle=False):
     """Clear the activities source, landing and run state for a fresh rehearsal."""
     with demo_lock():
@@ -178,10 +211,16 @@ def reset(_context, oracle=False):
             with oracle_connection(OracleSettings.from_env()) as connection:
                 with connection.cursor() as cursor:
                     cursor.execute(
-                        "DELETE FROM publication_watermarks WHERE target_name = :name",
-                        name="rpt_activities",
+                        "DELETE FROM publication_watermarks WHERE target_name IN "
+                        "('rpt_activities', 'rpt_activities_by_zone')",
                     )
                     cursor.execute("DELETE FROM rpt_activities")
+                    cursor.execute(
+                        "SELECT 1 FROM user_tables "
+                        "WHERE table_name = 'RPT_ACTIVITIES_BY_ZONE'"
+                    )
+                    if cursor.fetchone():
+                        cursor.execute("DELETE FROM rpt_activities_by_zone")
                 connection.commit()
         for directory in (SOURCE, LANDING, STATE):
             if directory.exists():
@@ -327,48 +366,152 @@ def conventions(_context):
         subprocess.run(bouncer, env=env, check=True)
 
 
-@task(help={"step": "Batch number from 0001 to 0003", "timeout": "Wait in seconds"})
-def run(_context, step, timeout=120):
-    """Release a numbered batch, wait for its Airflow run and record the result."""
-    if step not in STEPS or timeout <= 0:
-        raise Exit("Supply --step=0001, 0002 or 0003 and a positive --timeout.")
-    batch = f"batch-{step}.jsonl"
-    with demo_lock():
-        if PENDING.exists():
-            pending = read_json(PENDING)
-            if pending["batch"] != batch:
-                raise Exit(f"Resume the pending run for {pending['batch']} first.")
-        else:
-            require_prior_batches(step)
-            pending = {"batch": batch, "run_id": f"activities-{step}-{uuid4().hex}"}
+def run_step(action: str, conf: dict, timeout: int) -> None:
+    if timeout <= 0:
+        raise Exit("Supply a positive --timeout.")
+    if PENDING.exists():
+        pending = read_json(PENDING)
+        pending_action = pending.get("action", pending.get("batch"))
+        if pending_action != action:
+            raise Exit(f"Resume the pending run for {pending_action} first.")
+        previous_conf = pending.get("conf") or {"batch": pending["batch"]}
+        if previous_conf.get("load_selection") != conf.get("load_selection"):
+            raise Exit(
+                f"Resume {action} with the original load IDs for {pending['run_id']}."
+            )
+        conf = previous_conf
+    else:
+        pending = {
+            "action": action,
+            "conf": conf,
+            "run_id": f"activities-{action.removesuffix('.jsonl')}-{uuid4().hex}",
+        }
+    batch = conf.get("batch")
+    if batch:
         release(batch)
+    if not PENDING.exists():
         write_json(PENDING, pending)
 
-        run_id = pending["run_id"]
-        if dag_state(run_id) == "None":
-            airflow(
-                "dags",
-                "trigger",
-                DAG_ID,
-                "--run-id",
-                run_id,
-                "--conf",
-                json.dumps({"batch": batch}),
-            )
-        outcome = wait_for_run(run_id, timeout)
-        receipt_path = STATE / "receipts" / f"{run_id}.json"
-        receipt = read_json(receipt_path) if receipt_path.is_file() else {}
-        artifacts = sorted((STATE / "dbt" / run_id).glob("*/artifacts"))
-        result_path = STATE / "runs" / f"{run_id}.json"
-        result = {
-            **pending,
-            "outcome": outcome,
-            "load_ids": receipt.get("load_ids", []),
-            "landing_receipt": str(receipt_path) if receipt else None,
-            "dbt_artifacts": [str(path) for path in artifacts if path.is_dir()],
-        }
-        write_json(result_path, result)
-        PENDING.unlink()
+    run_id = pending["run_id"]
+    if dag_state(run_id) == "None":
+        airflow(
+            "dags", "trigger", DAG_ID, "--run-id", run_id, "--conf", json.dumps(conf)
+        )
+    outcome = wait_for_run(run_id, timeout)
+    artifacts = sorted(
+        path for path in (STATE / "dbt" / run_id).glob("*/artifacts") if path.is_dir()
+    )
+    model_version = conf.get("activities_model", "guid_winter")
+    is_collision_step = batch == BATCHES[-1] and model_version == "guid_winter"
+    results = transform_results(artifacts) if is_collision_step else []
+    expected_audit_failure = outcome == "failed" and guid_audit_failed(results)
+    result_path = STATE / "runs" / f"{run_id}.json"
+    result = {
+        **pending,
+        "batch": batch,
+        "outcome": outcome,
+        "dbt_artifacts": [str(path) for path in artifacts],
+        "expected_audit_failure": expected_audit_failure,
+    }
+    write_json(result_path, result)
+    if outcome == "success" and conf.get("run_mode") == "replay":
+        temporary = MODEL_VERSION.with_suffix(".tmp")
+        temporary.write_text(model_version + "\n", encoding="utf-8")
+        temporary.replace(MODEL_VERSION)
+    PENDING.unlink()
     print(json.dumps(result, indent=2))
-    if outcome == "failed" or not receipt:
+    if batch:
+        print(
+            f"Find this run's dlt load IDs in the Airflow ingest task log ({run_id})."
+        )
+    if expected_audit_failure:
+        print(
+            "Batch 3 failed the GUID uniqueness audit as expected. "
+            "Its load is ready for replay."
+        )
+    elif is_collision_step and outcome == "success" and results:
+        raise Exit(f"Batch 3 should fail the GUID audit. Check Airflow run {run_id}.")
+    elif outcome == "failed":
         raise Exit(f"Check Airflow run {run_id} and its result at {result_path}.")
+
+
+def replay_conf(load_ids: list[str], model: str) -> dict:
+    import duckdb
+
+    if not load_ids or not all(load_ids):
+        raise Exit("Supply non-empty dlt load IDs.")
+    markers = LANDING / "_dlt_loads"
+    if not any(markers.glob("*.jsonl*")):
+        raise Exit("No dlt completion markers found for Activities.")
+    with duckdb.connect() as connection:
+        completed = connection.execute(
+            """
+            select distinct load_id
+            from read_json(?, columns = {'load_id': 'VARCHAR', 'status': 'BIGINT'})
+            where status = 0
+            """,
+            [str(markers / "*.jsonl*")],
+        ).fetchall()
+    missing = set(load_ids) - {load_id for (load_id,) in completed}
+    if missing:
+        raise Exit(f"No completed Activities loads for: {', '.join(sorted(missing))}.")
+    return {
+        "run_mode": "replay",
+        "activities_model": model,
+        "load_selection": {
+            "activities": {
+                "mode": "load_ids",
+                "load_ids": list(dict.fromkeys(load_ids)),
+            }
+        },
+    }
+
+
+@task(help={"step": "Batch number from 0001 to 0003", "timeout": "Wait in seconds"})
+def run(_context, step, timeout=120):
+    """Release a numbered batch and wait for its Airflow run."""
+    if step not in STEPS:
+        raise Exit("Supply --step=0001, 0002 or 0003.")
+    batch = f"batch-{step}.jsonl"
+    with demo_lock():
+        previous = {run["batch"] for run in demo_runs() if run["outcome"] == "success"}
+        for prior in BATCHES[: STEPS.index(step)]:
+            if prior not in previous:
+                raise Exit(f"Run {prior} successfully first.")
+        run_step(batch, {"batch": batch, "activities_model": active_model()}, timeout)
+
+
+@task(help={"load-ids": "Comma-separated dlt load IDs for Batches 1–3"})
+def replay(_context, load_ids, timeout=120):
+    """Rebuild and publish the supplied loads using the corrected zone key."""
+    with demo_lock():
+        model = active_model()
+        if not PENDING.exists():
+            require_idle()
+            if model == "guid_winter" and not any(
+                record.get("batch") == BATCHES[-1]
+                and record.get("expected_audit_failure")
+                for record in demo_runs()
+            ):
+                raise Exit(
+                    "Run step 0003 and confirm the GUID audit fails before replaying."
+                )
+        run_step(
+            "replay",
+            replay_conf(
+                [load_id.strip() for load_id in load_ids.split(",")],
+                "zone_winter" if model == "guid_winter" else model,
+            ),
+            timeout,
+        )
+
+
+@task(help={"load-id": "The completed dlt load ID for Batch 1"})
+def replay_stale(_context, load_id, timeout=120):
+    """Replay Batch 1 to publish Fall activities while retaining newer Winter scores."""
+    with demo_lock():
+        if active_model() == "guid_winter":
+            raise Exit("Run replay successfully before replay-stale.")
+        if not PENDING.exists():
+            require_idle()
+        run_step("replay-stale", replay_conf([load_id.strip()], "zone_all"), timeout)

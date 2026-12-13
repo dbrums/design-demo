@@ -35,7 +35,14 @@ def main() -> None:
 
     if args.jsonl:
         with duckdb.connect() as connection:
-            sample = connection.read_json(str(args.jsonl)).df()
+            relation = connection.read_json(str(args.jsonl))
+            columns = []
+            for name, data_type in zip(relation.columns, relation.types, strict=True):
+                column = duckdb.ColumnExpression(name)
+                if data_type == duckdb.sqltypes.UUID:
+                    column = column.cast("VARCHAR").alias(name)
+                columns.append(column)
+            sample = relation.select(*columns).df()
         write_report(
             args.output_dir / f"{args.jsonl.stem}.html", args.jsonl.stem, sample
         )

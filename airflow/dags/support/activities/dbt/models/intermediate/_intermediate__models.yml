@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: int_activities_current
-    description: The newest Winter activity for each zone and source GUID.
+    description: The newest in-scope activity for each zone and source GUID.
     config:
       materialized: incremental
       incremental_strategy: merge

@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: rpt_activities
-    description: Current Winter activities by original UTC completion date.
+    description: Current activities by original UTC completion date.
     config:
       contract:
         enforced: true
@@ -15,7 +15,7 @@ models:
           use_watermark: true
     columns:
       - name: activity_pk
-        description: Source GUID, initially assumed unique across zones.
+        description: Source GUID in the initial model and a key derived from zone and GUID after recovery.
         data_type: varchar
         data_tests: [not_null, unique]
       - name: activity_id

@@ -53,9 +53,10 @@ build-only replay examples explicitly set `publish: false`.
   one rename so dlt sees a complete batch. Use the existing filename-cursor
   pattern to land JSONL in `data_lake/landing/activities/` and select all load
   IDs returned by the ingest run.
-- Have Invoke wait for the exact Airflow run and record the mapping from source
-  batch to completed load IDs and dbt artifacts. Keep the mapping for Batch 3
-  when ingestion succeeds and the audit fails. Replays use those recorded IDs.
+- Have Invoke wait for the exact Airflow run and report its dbt artifact
+  paths. Copy the dlt load IDs from the run's `ingest` task log, including
+  Batch 3 when ingestion succeeds and the audit fails. Pass those IDs
+  explicitly to the replay commands.
 - Isolate the demo's dlt state, DuckDB file, Oracle tables and publication
   checkpoints, and Airflow run artifacts. Reset the demo's working state and
   initial model configuration between rehearsals while keeping the prepared
@@ -63,11 +64,11 @@ build-only replay examples explicitly set `publish: false`.
 
 **Review checkpoint** — Preparation produces the same fixtures on repeat.
 Release two files in order and verify their landing files, completed-load
-markers, and recorded IDs. A repeated ingest of those filenames returns no new
-load. Reset restores the demo's starting state for another run.
+markers, and IDs in the ingest logs. A repeated ingest of those filenames
+returns no new load. Reset restores the demo's starting state for another run.
 
-Verified with local Airflow. Batches 1 and 2 each landed 1,000 rows and
-recorded a distinct completed dlt load ID. Repeating either filename returned
+Verified with local Airflow. Batches 1 and 2 each landed 1,000 rows with
+a distinct completed dlt load ID. Repeating either filename returned
 an empty load list. A timed-out invocation resumed the same Airflow run.
 Reset preserved all 32 prepared files, and Batch 1 loaded again afterward.
 At this checkpoint the Activities DAG ran ingestion only.
@@ -138,11 +139,11 @@ missing Oracle merge key and passed all 97 checks after it was restored.
 - While the demo DAG is idle, prepare a fresh DuckDB file for the same
   pipeline. The shared replay selection identifies landed inputs, so the
   recovery task prepares the empty database and points the demo build at it
-  explicitly. Replay the recorded loads for Batches 1–3 with the Winter filter
-  in place and publish to the revised Oracle target.
+  explicitly. Pass the completed dlt load IDs for Batches 1–3 to `replay`
+  with the Winter filter in place and publish to the revised Oracle target.
 - Remove the Winter filter and run `replay-stale` against the rebuilt DuckDB.
-  Select only Batch 1, which contains the Fall records. Its older Winter
-  score must reach the merge, where `merge_update_condition` protects the
+  Pass only the load ID for Batch 1, which contains the Fall records. Its older
+  Winter score must reach the merge, where `merge_update_condition` protects the
   newer row. The newly inserted Fall row gets a fresh publication timestamp
   and the same run publishes it to Oracle.
 - Prepare the filter and key changes as versioned demo model configurations.
@@ -156,7 +157,17 @@ Quiz 1 at 85.0, Quiz 2 at 80.0, Quiz 3 at 95.0, and Quiz 4 at 60.0. Quizzes 1
 and 4 retain distinct zone keys. The Batch 1 replay adds the Fall quiz at 76.0
 and leaves Quiz 1 at 85.0 in Oracle.
 
+Verified end to end in isolated Airflow, DuckDB, and Oracle instances. The
+original Oracle table retained its 1,748 Batch 2 rows and checkpoint after
+the Batch 3 audit failed. The full replay read all three completed loads and
+published 2,748 Winter rows to `rpt_activities_by_zone`, including both rows
+that share a GUID. The Batch 1 replay published 251 Fall rows. Quiz 1 stayed
+at 85.0 and kept its DuckDB publication timestamp. The revised Oracle table
+finished with 2,999 rows. Reset restored the initial model and cleared both
+Oracle targets and watermarks while keeping all 32 prepared files.
+
 [Walkthrough recovery scenes](../../demo-walkthrough.md#3-batch-3-fails-the-cross-zone-id-audit) ·
+[Revised Oracle target migration](../../oracle/migrations/009_create_activities_by_zone.sql) ·
 [Oracle integration tests](../../tests/integration/test_publisher_oracle.py)
 
 ## Phase 5. Add and publish the Python aggregate

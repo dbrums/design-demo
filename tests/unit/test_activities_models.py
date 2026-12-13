@@ -43,8 +43,8 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
         )["load_ids"]
         return load_id
 
-    def build(load_id, expected=0):
-        selection = {"activities": {"mode": "load_ids", "load_ids": [load_id]}}
+    def build(load_ids, *, expected=0, model="guid_winter", db=database):
+        selection = {"activities": {"mode": "load_ids", "load_ids": load_ids}}
         result = subprocess.run(
             [
                 sys.executable,
@@ -62,7 +62,8 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
             ],
             env={
                 **os.environ,
-                "DUCKDB_PATH": str(database),
+                "DUCKDB_PATH": str(db),
+                "ACTIVITIES_MODEL": model,
                 "DLT_LANDING_PATH": str(landing / "activities"),
                 "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
             },
@@ -85,20 +86,48 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
             ).fetchone()
 
     first = land(1)
-    build(first)
+    build([first])
     assert report(QUIZ_1)[:3] == (1, 70.0, date(2027, 1, 11))
     assert report(QUIZ_2)[:3] == (2, 80.0, date(2027, 1, 11))
     assert report(FALL_QUIZ) is None
 
-    build(land(2))
+    second = land(2)
+    build([second])
     corrected = report(QUIZ_1)
     assert corrected[:3] == (1, 85.0, date(2027, 1, 11))
     assert report(QUIZ_3)[:3] == (1, 95.0, date(2027, 1, 11))
-    build(first)
+    build([first])
     assert report(QUIZ_1) == corrected
 
-    build(land(3), expected=1)
+    third = land(3)
+    build([third], expected=1)
     results = json.loads((project / "target/run_results.json").read_text())["results"]
     failed = [result["unique_id"] for result in results if result["status"] == "fail"]
     assert len(failed) == 1
     assert failed[0].startswith("test.activities.unique_rpt_activities_activity_pk.")
+
+    rebuilt = tmp_path / "activities_by_zone.duckdb"
+    build([first, second, third], model="zone_winter", db=rebuilt)
+
+    def by_zone(activity_id):
+        with duckdb.connect(str(rebuilt), read_only=True) as connection:
+            return connection.execute(
+                """
+                select zone, score, activity_pk, _last_updated_at
+                from reporting.rpt_activities_by_zone
+                where activity_id = ?
+                order by zone
+                """,
+                [activity_id],
+            ).fetchall()
+
+    winter = by_zone(QUIZ_1)
+    assert [row[:2] for row in winter] == [(1, 85.0), (2, 60.0)]
+    assert winter[0][2] != winter[1][2]
+    assert by_zone(FALL_QUIZ) == []
+
+    build([first], model="zone_all", db=rebuilt)
+    assert by_zone(QUIZ_1) == winter
+    [fall] = by_zone(FALL_QUIZ)
+    assert fall[:2] == (1, 76.0)
+    assert fall[3] > winter[0][3]
