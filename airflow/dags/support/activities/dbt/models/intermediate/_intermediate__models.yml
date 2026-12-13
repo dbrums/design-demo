@@ -14,3 +14,10 @@ models:
         description: Identifier derived from the zone and source GUID.
         data_type: varchar
         data_tests: [not_null, unique]
+  - name: int_activity_score_summary
+    description: Python aggregation of current activity scores by completion date, zone, and testing window.
+    columns:
+      - name: activity_score_summary_pk
+        description: Stable identifier for the completion date, zone, and testing window.
+        data_type: varchar
+        data_tests: [not_null, unique]

@@ -42,3 +42,33 @@ models:
         description: Internal UTC timestamp of the most recent accepted version.
         data_type: timestamp
         data_tests: [not_null]
+  - name: rpt_activity_score_summary
+    description: Activity counts and average scores by UTC completion date, zone, and testing window.
+    config:
+      contract:
+        enforced: true
+      meta:
+        publish:
+          enabled: true
+          destination: oracle
+          strategy: replace
+    columns:
+      - name: activity_score_summary_pk
+        description: Stable identifier for the completion date, zone, and testing window.
+        data_type: varchar
+        data_tests: [not_null, unique]
+      - name: activity_date
+        data_type: date
+        data_tests: [not_null]
+      - name: zone
+        data_type: integer
+        data_tests: [not_null]
+      - name: testing_window
+        data_type: varchar
+        data_tests: [not_null]
+      - name: activity_count
+        data_type: bigint
+        data_tests: [not_null]
+      - name: average_score
+        data_type: double
+        data_tests: [not_null]

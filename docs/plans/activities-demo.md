@@ -184,6 +184,16 @@ Oracle targets and watermarks while keeping all 32 prepared files.
 **Review checkpoint** — dbt-bouncer accepts the lineage. One replay builds and
 publishes the activity and aggregate outputs from the retained data.
 
+Verified with an isolated Airflow and Oracle rehearsal. `replay --with-aggregate`
+built the activity detail, the Python aggregate, and the contracted reporting
+table from the three completed loads. dbt-bouncer passed all 153 checks with
+both outputs enabled. Oracle received nine summary rows covering 251 Fall and
+2,748 Winter activities. The published counts and averages matched a SQL
+aggregation of the Oracle detail. The activity publisher sent zero detail
+rows because the replay did not change them. The summary uses replace
+publication to reflect the complete current set of groups on each build.
+
+[Score summary migration](../../oracle/migrations/010_create_activity_score_summary.sql) ·
 [dbt-bouncer configuration](../../dbt-bouncer.yml)
 
 ## Phase 6. Demonstrate Elementary with Batch 4

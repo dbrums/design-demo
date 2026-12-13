@@ -194,7 +194,7 @@ def prepare(_context):
     print(f"Fixtures ready at {FIXTURES}")
 
 
-@task(help={"oracle": "Also clear both Activities Oracle tables and their watermarks"})
+@task(help={"oracle": "Also clear the Activities Oracle tables and watermarks"})
 def reset(_context, oracle=False):
     """Clear the activities source, landing and run state for a fresh rehearsal."""
     with demo_lock():
@@ -215,12 +215,16 @@ def reset(_context, oracle=False):
                         "('rpt_activities', 'rpt_activities_by_zone')",
                     )
                     cursor.execute("DELETE FROM rpt_activities")
-                    cursor.execute(
-                        "SELECT 1 FROM user_tables "
-                        "WHERE table_name = 'RPT_ACTIVITIES_BY_ZONE'"
-                    )
-                    if cursor.fetchone():
-                        cursor.execute("DELETE FROM rpt_activities_by_zone")
+                    for table in (
+                        "rpt_activities_by_zone",
+                        "rpt_activity_score_summary",
+                    ):
+                        cursor.execute(
+                            "SELECT 1 FROM user_tables WHERE table_name = :name",
+                            name=table.upper(),
+                        )
+                        if cursor.fetchone():
+                            cursor.execute(f"DELETE FROM {table}")
                 connection.commit()
         for directory in (SOURCE, LANDING, STATE):
             if directory.exists():
@@ -379,6 +383,13 @@ def run_step(action: str, conf: dict, timeout: int) -> None:
             raise Exit(
                 f"Resume {action} with the original load IDs for {pending['run_id']}."
             )
+        if (
+            conf.get("run_mode") == "replay"
+            and previous_conf["activities_model"] != conf["activities_model"]
+        ):
+            raise Exit(
+                f"Resume {action} with the original options for {pending['run_id']}."
+            )
         conf = previous_conf
     else:
         pending = {
@@ -481,8 +492,13 @@ def run(_context, step, timeout=120):
         run_step(batch, {"batch": batch, "activities_model": active_model()}, timeout)
 
 
-@task(help={"load-ids": "Comma-separated dlt load IDs for Batches 1–3"})
-def replay(_context, load_ids, timeout=120):
+@task(
+    help={
+        "load-ids": "Comma-separated dlt load IDs for Batches 1–3",
+        "with-aggregate": "Publish the Python summary for both testing windows",
+    }
+)
+def replay(_context, load_ids, timeout=120, with_aggregate=False):
     """Rebuild and publish the supplied loads using the corrected zone key."""
     with demo_lock():
         model = active_model()
@@ -496,11 +512,15 @@ def replay(_context, load_ids, timeout=120):
                 raise Exit(
                     "Run step 0003 and confirm the GUID audit fails before replaying."
                 )
+        if with_aggregate:
+            model = "zone_all_with_aggregate"
+        elif model == "guid_winter":
+            model = "zone_winter"
         run_step(
             "replay",
             replay_conf(
                 [load_id.strip() for load_id in load_ids.split(",")],
-                "zone_winter" if model == "guid_winter" else model,
+                model,
             ),
             timeout,
         )
@@ -510,8 +530,11 @@ def replay(_context, load_ids, timeout=120):
 def replay_stale(_context, load_id, timeout=120):
     """Replay Batch 1 to publish Fall activities while retaining newer Winter scores."""
     with demo_lock():
-        if active_model() == "guid_winter":
+        model = active_model()
+        if model == "guid_winter":
             raise Exit("Run replay successfully before replay-stale.")
         if not PENDING.exists():
             require_idle()
-        run_step("replay-stale", replay_conf([load_id.strip()], "zone_all"), timeout)
+        if model == "zone_winter":
+            model = "zone_all"
+        run_step("replay-stale", replay_conf([load_id.strip()], model), timeout)

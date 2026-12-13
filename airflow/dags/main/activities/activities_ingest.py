@@ -36,7 +36,8 @@ def activities_ingest() -> None:
         database_path=str(STATE)
         + "/activities{{ '_by_zone' if "
         + MODEL
-        + " in ['zone_winter', 'zone_all'] else '' }}.duckdb",
+        + " in ['zone_winter', 'zone_all', 'zone_all_with_aggregate'] "
+        "else '' }}.duckdb",
         dbt_project_dir=str(DAGS_DIR / "support/activities/dbt"),
         dbt_runs_dir=str(STATE / "dbt"),
         dbt_selector="activities_reporting",

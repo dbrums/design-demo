@@ -246,9 +246,27 @@ how DuckDB's `merge_update_condition` keeps the newer score.
 
 ### 4. Add the Python aggregate and publish
 
-Learning Analytics hands over its notebook. Add a dbt Python model that
-aggregates scores from the existing activity reporting model. Reprocess
-Batches 1–3 and publish the aggregate to Oracle.
+Learning Analytics hands over its notebook. Open the dbt Python model and
+show how its pandas `groupby` counts activities and averages their current
+scores by UTC completion date, zone, and testing window. The SQL reporting
+model applies the publication contract over that result.
+[Python model](airflow/dags/support/activities/dbt/models/intermediate/int_activity_score_summary.py)
+
+Reprocess the same Batches 1–3 to build the detail and summary together.
+Use the same load IDs from the recovery replay.
+
+```sh
+uv run --locked invoke -c demo_tasks replay --with-aggregate \
+  --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"
+```
+
+Query the published summary in Oracle.
+
+```sql
+select activity_date, zone, testing_window, activity_count, average_score
+from reporting.rpt_activity_score_summary
+order by activity_date, zone, testing_window;
+```
 
 ### 5. Batch 4 triggers an Elementary warning
 
@@ -272,8 +290,8 @@ the reporting key was invalid.
 ## Step through the demo with Invoke
 
 Run the commands from the repository root. The implemented steps cover
-the three numbered batches, the full recovery replay, and the Batch 1
-replay that adds Fall. The table also lists the remaining rehearsal steps.
+the three numbered batches, both recovery replays, and the Python handoff.
+The table also lists the Elementary rehearsal planned for Phase 6.
 
 For a local rehearsal, install both locked environments and start Airflow in
 its own terminal.
@@ -290,18 +308,20 @@ uv run --project airflow --locked --env-file .env airflow standalone
 ```
 
 Start the local Oracle service with `docker compose up -d oracle`. Fresh
-volumes create both Activities tables. For an existing volume, apply each
-migration once if its table is missing. The first creates `rpt_activities`
-and the second creates `rpt_activities_by_zone`. The publication watermarks
+volumes create all three Activities tables. For an existing volume, apply
+each migration once if its table is missing. The publication watermarks
 table must already exist.
 [Initial table migration](oracle/migrations/008_create_activities.sql) ·
-[Revised table migration](oracle/migrations/009_create_activities_by_zone.sql)
+[Revised table migration](oracle/migrations/009_create_activities_by_zone.sql) ·
+[Score summary migration](oracle/migrations/010_create_activity_score_summary.sql)
 
 ```sh
 docker compose exec -T oracle sqlplus -s '/ as sysdba' \
   < oracle/migrations/008_create_activities.sql
 docker compose exec -T oracle sqlplus -s '/ as sysdba' \
   < oracle/migrations/009_create_activities_by_zone.sql
+docker compose exec -T oracle sqlplus -s '/ as sysdba' \
+  < oracle/migrations/010_create_activity_score_summary.sql
 ```
 
 Use the same Airflow configuration in the terminal running Invoke. To keep
@@ -326,10 +346,10 @@ the rehearsal.
 
 Use a dedicated Oracle demo database when running independent rehearsals.
 Each `ACTIVITIES_WORKSPACE` has its own local paths, and every workspace uses
-the same pair of Activities tables and watermarks within the configured
+the same Activities tables and detail watermarks within the configured
 Oracle database.
 Use `reset --oracle` with the demo Oracle credentials for a fresh rehearsal
-after publishing. It clears both Activities tables and their checkpoints,
+after publishing. It clears the Activities tables and detail checkpoints,
 removes the released files, landing dataset, and both DuckDB files, and
 restores the initial GUID and Winter-only model. Prepared fixtures remain
 available for reuse.
@@ -346,7 +366,7 @@ available for reuse.
 | `uv run --locked invoke -c demo_tasks run --step=0003` | Copy in Batch 3, show the expected key audit failure in Airflow, and query `reporting.rpt_activities` for the Batch 2 results. |
 | `uv run --locked invoke -c demo_tasks replay --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"` | Switch to the zone key, rebuild from Batches 1–3 with the Winter-only filter, and query `reporting.rpt_activities_by_zone`. |
 | `uv run --locked invoke -c demo_tasks replay-stale --load-id="$BATCH1_LOAD_ID"` | Include both windows and replay Batch 1 against the rebuilt DuckDB. Query the revised table for the Fall quiz at 76.0 and Quiz 1 at 85.0. |
-| `uv run --locked invoke -c demo_tasks replay --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"` | After adding the Python model, reprocess Batches 1–3 and publish the aggregate. |
+| `uv run --locked invoke -c demo_tasks replay --with-aggregate --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"` | Enable the Python model, replay Batches 1–3 with both windows, and publish the detail and score summary. The summary stays enabled for later runs until reset. |
 | `uv run --locked invoke -c demo_tasks anomaly --case=score` | Start from the prepared history and copy in Batch 4 for the selected case. The other cases are `volume`, `lag`, `mix`, and `corrections`. |
 
 For Elementary, seed 21 normal days with distinct simulated load completion

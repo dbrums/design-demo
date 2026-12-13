@@ -131,3 +131,48 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
     [fall] = by_zone(FALL_QUIZ)
     assert fall[:2] == (1, 76.0)
     assert fall[3] > winter[0][3]
+
+    with duckdb.connect(str(rebuilt), read_only=True) as connection:
+        assert connection.execute(
+            """
+            select count(*) from information_schema.tables
+            where table_name = 'rpt_activity_score_summary'
+            """
+        ).fetchone() == (0,)
+
+    build([first, second, third], model="zone_all_with_aggregate", db=rebuilt)
+    manifest = json.loads((project / "target/manifest.json").read_text())["nodes"]
+    results = json.loads((project / "target/run_results.json").read_text())["results"]
+    successful_publications = {
+        manifest[result["unique_id"]]["alias"]
+        for result in results
+        if result["status"] == "success"
+        and manifest[result["unique_id"]]["config"]["meta"]
+        .get("publish", {})
+        .get("enabled")
+    }
+    assert successful_publications == {
+        "rpt_activities_by_zone",
+        "rpt_activity_score_summary",
+    }
+
+    with duckdb.connect(str(rebuilt), read_only=True) as connection:
+        summary = connection.execute(
+            """
+            select activity_date, zone, testing_window, activity_count,
+                   round(average_score, 8)
+            from reporting.rpt_activity_score_summary
+            order by activity_date, zone, testing_window
+            """
+        ).fetchall()
+        expected = connection.execute(
+            """
+            select activity_date, zone, testing_window, count(*), round(avg(score), 8)
+            from reporting.rpt_activities_by_zone
+            group by activity_date, zone, testing_window
+            order by activity_date, zone, testing_window
+            """
+        ).fetchall()
+    assert summary == expected
+    assert {row[2] for row in summary} == {"Fall", "Winter"}
+    assert sum(row[3] for row in summary) == 2999
