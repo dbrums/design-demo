@@ -3,7 +3,7 @@ import shutil
 import sqlite3
 from collections import Counter
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from subprocess import CompletedProcess
 
 import pytest
@@ -84,6 +84,16 @@ def test_activities_fixtures_are_repeatable_and_keep_the_walkthrough_scenarios(
         == "Fall"
     )
     assert {item["testing_window"] for item in second + third} == {"Winter"}
+    for window, boundary, compare in (
+        ("Fall", date(2026, 11, 30), max),
+        ("Winter", date(2026, 12, 1), min),
+    ):
+        completion_dates = [
+            datetime.fromisoformat(item["completed_at"]).date()
+            for item in first + second + third
+            if item["testing_window"] == window
+        ]
+        assert compare(completion_dates) == boundary
     late = next(item for item in second if item["activity_id"] == QUIZ_3)
     assert datetime.fromisoformat(late["loaded_at"]) - datetime.fromisoformat(
         late["completed_at"]

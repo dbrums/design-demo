@@ -14,7 +14,8 @@ QUIZ_3 = "82d9170b-2d7c-5e76-8ffb-8dd1a99799dd"
 FALL_QUIZ = "e45b704d-a4c2-52dc-88b5-e3a21e08b4c4"
 ANOMALY_QUIZ = "543b807d-06b5-50ef-9e5d-c87a9ee5e0c9"
 
-FIRST_DAY = datetime(2027, 1, 11, 9, tzinfo=UTC)
+WINTER_START = datetime(2026, 12, 1, tzinfo=UTC)
+FIRST_DAY = WINTER_START + timedelta(hours=9)
 ANOMALY_DAY = datetime(2027, 2, 5, 9, tzinfo=UTC)
 ACTIVITY_KINDS = (("quiz", "A"), ("quiz", "B"), ("practice", "C"), ("practice", "D"))
 
@@ -32,7 +33,6 @@ def activity(
     completed: datetime,
     *,
     loaded: datetime | None = None,
-    window: str = "Winter",
     kind: tuple[str, str] = ("quiz", "A"),
 ) -> Activity:
     return {
@@ -40,7 +40,7 @@ def activity(
         "zone": zone,
         "activity_type": kind[0],
         "activity_subtype": kind[1],
-        "testing_window": window,
+        "testing_window": "Fall" if completed < WINTER_START else "Winter",
         "score": score,
         "completed_at": timestamp(completed),
         "loaded_at": timestamp(loaded or completed),
@@ -57,7 +57,9 @@ def ordinary(
         loaded = start + timedelta(seconds=rng.randrange(1800))
         fall = include_fall and index % 4 == 0
         completed = loaded - (
-            timedelta(weeks=12) if fall else timedelta(seconds=rng.randrange(90))
+            timedelta(days=1 + (index // 4) % 3)
+            if fall
+            else timedelta(seconds=rng.randrange(90))
         )
         rows.append(
             activity(
@@ -70,7 +72,6 @@ def ordinary(
                 0.0 if rng.random() < 0.03 else round(rng.uniform(45, 100), 1),
                 completed,
                 loaded=loaded,
-                window="Fall" if fall else "Winter",
                 kind=rng.choice(ACTIVITY_KINDS),
             )
         )
@@ -108,9 +109,8 @@ def prepare_fixtures(directory: Path) -> None:
                 FALL_QUIZ,
                 1,
                 76.0,
-                datetime(2026, 10, 19, 10, tzinfo=UTC),
+                WINTER_START - timedelta(hours=14),
                 loaded=FIRST_DAY + timedelta(minutes=10),
-                window="Fall",
             ),
         ],
         [
@@ -123,11 +123,7 @@ def prepare_fixtures(directory: Path) -> None:
                 loaded=second_day + timedelta(hours=3),
             ),
         ],
-        [
-            activity(
-                QUIZ_1, 2, 60.0, datetime(2027, 1, 8, 11, tzinfo=UTC), loaded=third_day
-            )
-        ],
+        [activity(QUIZ_1, 2, 60.0, FIRST_DAY + timedelta(hours=2), loaded=third_day)],
     )
     for number, examples in enumerate(focus, start=1):
         name = f"batch-{number:04}.jsonl"

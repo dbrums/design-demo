@@ -79,7 +79,7 @@ and required tests. Set `publish: false` for a build-only replay.
 | `zone` | Integer zone identifier, either `1` or `2`. |
 | `activity_type` | Either `quiz` or `practice`. |
 | `activity_subtype` | String code. Quizzes use `A` or `B`, and practice activities use `C` or `D`. |
-| `testing_window` | Either `Fall` or `Winter`. An activity keeps its original window through score corrections. Batch 1 has both windows. All later source files contain only Winter rows. |
+| `testing_window` | Fall through November 30, 2026 UTC and Winter from December 1, 2026 UTC, based on `completed_at`. A score correction keeps the original window. Batch 1 has both windows. All later source files contain only Winter rows. |
 | `score` | Floating-point score from 0.0 through 100.0. |
 | `completed_at` | When the student completed the activity. |
 | `loaded_at` | When the activity was first saved in PostgreSQL. |
@@ -100,24 +100,24 @@ These are its three focus records, in order Quiz 1, Quiz 2, and the Fall quiz.
 All focus records are quizzes of subtype `A`.
 
 ```jsonl
-{"activity_id":"331a0944-56a2-5a77-9687-b96f5d950cb7","zone":1,"activity_type":"quiz","activity_subtype":"A","testing_window":"Winter","score":70.0,"completed_at":"2027-01-11T09:00:00Z","loaded_at":"2027-01-11T09:00:00Z","updated_at":"2027-01-11T09:00:00Z"}
-{"activity_id":"b8b8eb61-3375-5ec3-9154-ee382f083baf","zone":2,"activity_type":"quiz","activity_subtype":"A","testing_window":"Winter","score":80.0,"completed_at":"2027-01-11T09:05:00Z","loaded_at":"2027-01-11T09:05:00Z","updated_at":"2027-01-11T09:05:00Z"}
-{"activity_id":"e45b704d-a4c2-52dc-88b5-e3a21e08b4c4","zone":1,"activity_type":"quiz","activity_subtype":"A","testing_window":"Fall","score":76.0,"completed_at":"2026-10-19T10:00:00Z","loaded_at":"2027-01-11T09:10:00Z","updated_at":"2027-01-11T09:10:00Z"}
+{"activity_id":"331a0944-56a2-5a77-9687-b96f5d950cb7","zone":1,"activity_type":"quiz","activity_subtype":"A","testing_window":"Winter","score":70.0,"completed_at":"2026-12-01T09:00:00Z","loaded_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-01T09:00:00Z"}
+{"activity_id":"b8b8eb61-3375-5ec3-9154-ee382f083baf","zone":2,"activity_type":"quiz","activity_subtype":"A","testing_window":"Winter","score":80.0,"completed_at":"2026-12-01T09:05:00Z","loaded_at":"2026-12-01T09:05:00Z","updated_at":"2026-12-01T09:05:00Z"}
+{"activity_id":"e45b704d-a4c2-52dc-88b5-e3a21e08b4c4","zone":1,"activity_type":"quiz","activity_subtype":"A","testing_window":"Fall","score":76.0,"completed_at":"2026-11-30T10:00:00Z","loaded_at":"2026-12-01T09:10:00Z","updated_at":"2026-12-01T09:10:00Z"}
 ```
 
 Quiz 3 uses GUID `82d9170b-2d7c-5e76-8ffb-8dd1a99799dd`. Quiz 4 is a
 different activity that shares Quiz 1's GUID. The example in Batch 4 uses
-GUID `543b807d-06b5-50ef-9e5d-c87a9ee5e0c9`. Times are UTC. October dates
-are in 2026 and January and February dates are in 2027.
+GUID `543b807d-06b5-50ef-9e5d-c87a9ee5e0c9`. Times are UTC. November and December dates
+are in 2026, and February dates are in 2027.
 
 | Step | Batch(es) processed | Zone | Activity | Window | Score | Completed | Loaded | Updated | Issue or change introduced |
 | --- | --- | --- | --- | --- | ---: | --- | --- | --- | --- |
-| 1 | `batch-0001.jsonl` | 1 | Quiz 1 | Winter | 70.0 | Jan 11, 09:00 | Jan 11, 09:00 | Jan 11, 09:00 | First successful load. |
-| 1 | `batch-0001.jsonl` | 2 | Quiz 2 | Winter | 80.0 | Jan 11, 09:05 | Jan 11, 09:05 | Jan 11, 09:05 | Zone 2 is active from the start. |
-| 1 | `batch-0001.jsonl` | 1 | Fall quiz | Fall | 76.0 | Oct 19, 10:00 | Jan 11, 09:10 | Jan 11, 09:10 | Lands in JSONL. The Winter-only model filters it out. |
-| 2 | `batch-0002.jsonl` | 1 | Quiz 1 | Winter | 85.0 | Jan 11, 09:00 | Jan 11, 09:00 | Jan 12, 09:00 | Routine score correction. |
-| 2 | `batch-0002.jsonl` | 1 | Quiz 3 | Winter | 95.0 | Jan 11, 15:00 | Jan 12, 12:00 | Jan 12, 12:00 | Late upload from an offline tablet. |
-| 3 | `batch-0003.jsonl` | 2 | Quiz 4 | Winter | 60.0 | Jan 8, 11:00 | Jan 13, 09:00 | Jan 13, 09:00 | Legacy import reuses Quiz 1's GUID. |
+| 1 | `batch-0001.jsonl` | 1 | Quiz 1 | Winter | 70.0 | Dec 1, 09:00 | Dec 1, 09:00 | Dec 1, 09:00 | First successful load. |
+| 1 | `batch-0001.jsonl` | 2 | Quiz 2 | Winter | 80.0 | Dec 1, 09:05 | Dec 1, 09:05 | Dec 1, 09:05 | Zone 2 is active from the start. |
+| 1 | `batch-0001.jsonl` | 1 | Fall quiz | Fall | 76.0 | Nov 30, 10:00 | Dec 1, 09:10 | Dec 1, 09:10 | Lands in JSONL. The Winter-only model filters it out. |
+| 2 | `batch-0002.jsonl` | 1 | Quiz 1 | Winter | 85.0 | Dec 1, 09:00 | Dec 1, 09:00 | Dec 2, 09:00 | Routine score correction. |
+| 2 | `batch-0002.jsonl` | 1 | Quiz 3 | Winter | 95.0 | Dec 1, 15:00 | Dec 2, 12:00 | Dec 2, 12:00 | Late upload from an offline tablet. |
+| 3 | `batch-0003.jsonl` | 2 | Quiz 4 | Winter | 60.0 | Dec 1, 11:00 | Dec 3, 09:00 | Dec 3, 09:00 | Legacy import reuses Quiz 1's GUID. |
 | 5 | `batch-0004.jsonl` | 2 | Example new quiz | Winter | 0.0 | Feb 5, 09:00 | Feb 5, 09:00 | Feb 5, 09:00 | In the score anomaly case, a scoring bug turns 80.0 into 0.0. |
 
 | Replay | Retained source batches processed |
@@ -158,16 +158,16 @@ DuckDB result and dbt test output, then query Oracle for the Winter results,
 
 ### 2. Batch 2 corrects a score and adds a late upload
 
-On Tuesday, a teacher fixes Quiz 1's score. The same batch includes Quiz 3,
-which a student downloaded while connected and finished at 15:00 UTC Monday
+On Wednesday, a teacher fixes Quiz 1's score. The same batch includes Quiz 3,
+which a student downloaded while connected and finished at 15:00 UTC Tuesday
 with no internet access. The app saved the answers and completion time on
-the tablet. When it reconnected at 12:00 UTC Tuesday, the app uploaded the
+the tablet. When it reconnected at 12:00 UTC Wednesday, the app uploaded the
 answers and PostgreSQL saved the activity. Moodle's mobile app supports this
 pattern for eligible quizzes. [Moodle offline quiz attempts](https://docs.moodle.org/404/en/Quiz_offline_attempts)
 
 Copy in batch `0002` and show the incremental dbt build and Oracle merge.
 Oracle updates Quiz 1 to **85.0** and inserts Quiz 3 at **95.0**. Quiz 3
-appears under Monday's completion date, 21 hours before its Tuesday
+appears under Tuesday's completion date, 21 hours before its Wednesday
 `loaded_at`. Copy Batch 2's dlt load ID from its `ingest` task log.
 
 Run this query in DuckDB and in Oracle to show the reporting date and the
@@ -227,7 +227,7 @@ the rebuilt DuckDB database and publish to the same Oracle table.
 | Incoming from Batch 1 | Current DuckDB before replay | Result with the merge condition |
 | --- | --- | --- |
 | Fall quiz at 76.0 | No matching activity | Inserts the Fall quiz at 76.0. |
-| Winter Quiz 1 at 70.0 with Monday's `updated_at` | Quiz 1 at 85.0 with Tuesday's `updated_at` | The row matches. The condition `incoming.updated_at > stored.updated_at` is false, so the score stays at 85.0. |
+| Winter Quiz 1 at 70.0 with Tuesday's `updated_at` | Quiz 1 at 85.0 with Wednesday's `updated_at` | The row matches. The condition `incoming.updated_at > stored.updated_at` is false, so the score stays at 85.0. |
 
 Query Oracle to show the Fall quiz at **76.0** and Quiz 1 at **85.0**. Explain
 how DuckDB's `merge_update_condition` keeps the newer score.
@@ -332,7 +332,7 @@ export DEMO="$PWD/activities_demo"
 export ACTIVITIES_DBT_PROJECT_DIR="$PWD/airflow/dags/support/activities/dbt"
 export ACTIVITIES_SOURCE_DATA_DIR="$ACTIVITIES_WORKSPACE/activities_source_data"
 export PYTHONPATH="$PWD/airflow/dags${PYTHONPATH:+:$PYTHONPATH}"
-export AIRFLOW_HOME="$DEMO/rehearsal/airflow"
+export AIRFLOW_HOME="$DEMO/.airflow-home"
 export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
 export AIRFLOW__CORE__LOAD_EXAMPLES=False
 

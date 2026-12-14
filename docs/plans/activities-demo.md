@@ -46,7 +46,9 @@ build-only replay examples explicitly set `publish: false`.
   `activities_demo/fixtures/`. Keep the walkthrough's GUIDs, scores,
   and UTC timestamps fixed. Give each normal batch 1,000 rows, including 500
   per zone. Fill the remaining rows with valid type and subtype pairs and
-  varied scores and completion times. Batch 1 contains Fall and Winter,
+  varied scores and completion times. Use November 30, 2026 UTC as the last
+  Fall completion date and December 1 as the start of Winter. Batch 1
+  contains Fall and Winter,
   Batch 2 contains the correction and offline upload, and Batch 3 contains the
   cross-zone GUID collision. Keep Batch 4 variants and Elementary's supplemental
   history beside the numbered batches.
@@ -111,14 +113,14 @@ At this checkpoint the Activities DAG ran ingestion only.
 
 **Review checkpoint** — Batch 1 lands both windows and publishes Winter scores
 for both zones, including Quiz 1 at 70.0 and Quiz 2 at 80.0. Batch 2 updates
-Quiz 1 to 85.0 and inserts Quiz 3 at 95.0 under Monday's completion date.
+Quiz 1 to 85.0 and inserts Quiz 3 at 95.0 under Tuesday's completion date.
 Walk one row from the source JSONL and dlt receipt through DuckDB to Oracle.
 
 Verified with local Airflow, DuckDB, and Oracle. Batch 1 landed 251 Fall and
 749 Winter activities. Oracle received the Winter rows, including Quiz 1 at
 70.0 and Quiz 2 at 80.0. Batch 2 sent 1,000 changed rows through the Oracle
 watermark, bringing the total to 1,748. Quiz 1 changed to 85.0, and Quiz 3
-published at 95.0 under January 11, its original UTC completion date.
+published at 95.0 under its original UTC completion date.
 Reset cleared the Activities Oracle rows and checkpoint, and a fresh run of
 both batches restored the same results.
 
@@ -194,7 +196,7 @@ publishes the activity and aggregate outputs from the retained data.
 Verified with an isolated Airflow and Oracle rehearsal. Adding the Python
 model and triggering a replay built the activity detail, the Python aggregate, and the contracted reporting
 table from the three completed loads. dbt-bouncer passed all 153 checks with
-both outputs enabled. Oracle received nine summary rows covering 251 Fall and
+both outputs enabled. Oracle received summary rows covering 251 Fall and
 2,748 Winter activities. The published counts and averages matched a SQL
 aggregation of the Oracle detail. The activity publisher sent zero detail
 rows because the replay did not change them. The summary uses replace

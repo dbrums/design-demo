@@ -1,0 +1,74 @@
+models:
+- name: stg_activities
+  columns:
+  - name: activity_version_pk
+    tests:
+    - unique
+    - not_null
+    - dbt_expectations.expect_column_value_lengths_to_equal:
+        value: 32
+        row_condition: '"activity_version_pk" is not null'
+  - name: activity_id
+    tests:
+    - unique
+    - not_null
+    - dbt_expectations.expect_column_value_lengths_to_equal:
+        value: 36
+        row_condition: '"activity_id" is not null'
+  - name: zone
+    tests:
+    - accepted_values:
+        values:
+        - '1'
+        - '2'
+    - dbt_utils.accepted_range:
+        min_value: 1
+        max_value: 2
+  - name: activity_type
+    tests:
+    - accepted_values:
+        values:
+        - practice
+        - quiz
+    - dbt_expectations.expect_column_value_lengths_to_be_between:
+        min_value: 4
+        max_value: 8
+        row_condition: '"activity_type" is not null'
+  - name: activity_subtype
+    tests:
+    - accepted_values:
+        values:
+        - A
+        - B
+        - C
+        - D
+    - dbt_expectations.expect_column_value_lengths_to_equal:
+        value: 1
+        row_condition: '"activity_subtype" is not null'
+  - name: testing_window
+    tests:
+    - accepted_values:
+        values:
+        - Fall
+        - Winter
+    - dbt_expectations.expect_column_value_lengths_to_be_between:
+        min_value: 4
+        max_value: 6
+        row_condition: '"testing_window" is not null'
+  - name: first_arrived_at
+    tests:
+    - accepted_values:
+        values:
+        - '2026-12-14 05:07:06.211365'
+  - name: is_selected
+    tests:
+    - accepted_values:
+        values:
+        - 'true'
+  - name: score
+    tests:
+    - dbt_utils.accepted_range:
+        min_value: 0
+        max_value: 100
+
+

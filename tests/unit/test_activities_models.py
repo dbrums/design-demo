@@ -130,15 +130,15 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
 
     first = land(1)
     build([first])
-    assert report(QUIZ_1)[:3] == (1, 70.0, date(2027, 1, 11))
-    assert report(QUIZ_2)[:3] == (2, 80.0, date(2027, 1, 11))
+    assert report(QUIZ_1)[:3] == (1, 70.0, date(2026, 12, 1))
+    assert report(QUIZ_2)[:3] == (2, 80.0, date(2026, 12, 1))
     assert report(FALL_QUIZ) is None
 
     second = land(2)
     build([second])
     corrected = report(QUIZ_1)
-    assert corrected[:3] == (1, 85.0, date(2027, 1, 11))
-    assert report(QUIZ_3)[:3] == (1, 95.0, date(2027, 1, 11))
+    assert corrected[:3] == (1, 85.0, date(2026, 12, 1))
+    assert report(QUIZ_3)[:3] == (1, 95.0, date(2026, 12, 1))
     build([first])
     assert report(QUIZ_1) == corrected
 

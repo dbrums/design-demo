@@ -82,7 +82,7 @@ def empty_local_airflow_database(env: dict[str, str]) -> bool:
 
 def require_idle(*, allow_uninitialized: bool = False) -> None:
     env = os.environ.copy()
-    env.setdefault("AIRFLOW_HOME", str(DEMO / "rehearsal/airflow"))
+    env.setdefault("AIRFLOW_HOME", str(DEMO / ".airflow-home"))
     for state in ("queued", "running"):
         result = airflow_cli(
             env,

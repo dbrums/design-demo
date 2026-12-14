@@ -20,12 +20,11 @@ data_lake/
 inventory_source_data/
 activities_source_data/
 /activities_demo/.lock
+/activities_demo/.airflow-home/
 /activities_demo/fixtures/
 /activities_demo/previous-*/
-/activities_demo/profiling/
-/activities_demo/project/
+# /activities_demo/profiling/
 /activities_demo/rehearsal/
-/activities_demo/state/
 airflow/dags/support/cwe/dbt/logs/
 airflow/dags/support/cwe/dbt/target/
 airflow/dags/support/cwe/dbt/dbt_packages/
