@@ -1,0 +1,55 @@
+version: 2
+
+sources:
+  - name: "activities"
+    description: "Learning activity versions and their dlt completion records on file landing."
+    config:
+      tags: ["activities_reporting"]
+      external_location: >-
+        read_json_auto(
+          '{{ env_var("DLT_LANDING_PATH") }}/{name}/load_date=*/load_id=*/*.jsonl*',
+          hive_partitioning=true,
+          union_by_name=true
+        )
+    tables:
+      - name: _dlt_loads
+        description: "Load packages recorded by dlt, including their completion status."
+        config:
+          meta:
+            dbt-bouncer:
+              reason: "The shared cyber_dbt package reads this load-control source."
+              skip_checks:
+                - check_source_not_orphaned
+                - check_source_used_by_models_in_same_directory
+                - check_source_used_by_only_one_model
+          loaded_at_field: inserted_at
+          freshness:
+            warn_after: {count: 1, period: hour}
+            error_after: {count: 6, period: hour}
+            filter: status = 0
+          external_location: >-
+            read_json_auto(
+              '{{ env_var("DLT_LANDING_PATH") }}/_dlt_loads/*.jsonl*',
+              union_by_name=true
+            )
+      - name: "activities"
+        description: "Learning activities as delivered by the upstream zones."
+        columns:
+          - name: activity_id
+            data_type: varchar
+          - name: zone
+            data_type: integer
+          - name: activity_type
+            data_type: varchar
+          - name: activity_subtype
+            data_type: varchar
+          - name: testing_window
+            data_type: varchar
+          - name: score
+            data_type: double
+          - name: completed_at
+            data_type: timestamp with time zone
+          - name: loaded_at
+            data_type: timestamp with time zone
+          - name: updated_at
+            data_type: timestamp with time zone

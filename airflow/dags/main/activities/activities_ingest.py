@@ -10,9 +10,7 @@ PROJECT_ROOT = DAGS_DIR.parents[1]
 WORKSPACE = Path(os.environ.get("ACTIVITIES_WORKSPACE", PROJECT_ROOT)).resolve()
 DATA_LAKE = WORKSPACE / "data_lake"
 LANDING = DATA_LAKE / "landing"
-DBT_PROJECT = os.environ.get(
-    "ACTIVITIES_DBT_PROJECT_DIR", str(DAGS_DIR / "support/activities/dbt")
-)
+DBT_PROJECT = DAGS_DIR / "support/activities/dbt"
 
 
 @dag(
@@ -36,7 +34,7 @@ def activities_ingest() -> None:
         landing_path=str(LANDING / "activities"),
         pipelines_dir=str(DATA_LAKE / "dlt"),
         database_path=str(DATA_LAKE / "activities.duckdb"),
-        dbt_project_dir=DBT_PROJECT,
+        dbt_project_dir=str(DBT_PROJECT),
         dbt_runs_dir=str(DATA_LAKE / "dbt/activities_ingest"),
         dbt_selector="activities_reporting",
         multiple_load_policy="all_returned",

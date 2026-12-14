@@ -96,55 +96,10 @@ CREATE TABLE publication_watermarks (
     published_through TIMESTAMP(6)
 );
 
-CREATE TABLE rpt_activities (
-    activity_pk VARCHAR2(36 CHAR) PRIMARY KEY,
-    activity_id VARCHAR2(36 CHAR),
-    zone NUMBER(38),
-    activity_type VARCHAR2(8 CHAR),
-    activity_subtype VARCHAR2(1 CHAR),
-    testing_window VARCHAR2(6 CHAR),
-    score BINARY_DOUBLE,
-    activity_date DATE,
-    completed_at TIMESTAMP WITH TIME ZONE,
-    loaded_at TIMESTAMP WITH TIME ZONE,
-    updated_at TIMESTAMP WITH TIME ZONE
-);
-
 CREATE TABLE publication_append_receipts (
     target_name VARCHAR2(128 CHAR) NOT NULL,
     batch_id VARCHAR2(256 CHAR) NOT NULL,
     PRIMARY KEY (target_name, batch_id)
 );
-
-CREATE TABLE rpt_activities_by_zone (
-    activity_pk VARCHAR2(32 CHAR) PRIMARY KEY,
-    activity_id VARCHAR2(36 CHAR),
-    zone NUMBER(38),
-    activity_type VARCHAR2(8 CHAR),
-    activity_subtype VARCHAR2(1 CHAR),
-    testing_window VARCHAR2(6 CHAR),
-    score BINARY_DOUBLE,
-    activity_date DATE,
-    completed_at TIMESTAMP WITH TIME ZONE,
-    loaded_at TIMESTAMP WITH TIME ZONE,
-    updated_at TIMESTAMP WITH TIME ZONE
-);
-
-CREATE TABLE rpt_activity_score_summary (
-    activity_score_summary_pk VARCHAR2(32 CHAR) PRIMARY KEY,
-    activity_date DATE,
-    zone NUMBER(38),
-    testing_window VARCHAR2(6 CHAR),
-    activity_count NUMBER(38),
-    average_score BINARY_DOUBLE
-);
-
-CREATE TABLE rpt_activities_anomaly AS
-    SELECT * FROM rpt_activities_by_zone WHERE 1 = 0;
-ALTER TABLE rpt_activities_anomaly ADD PRIMARY KEY (activity_pk);
-
-CREATE TABLE rpt_activity_score_anomaly AS
-    SELECT * FROM rpt_activity_score_summary WHERE 1 = 0;
-ALTER TABLE rpt_activity_score_anomaly ADD PRIMARY KEY (activity_score_summary_pk);
 
 EXIT

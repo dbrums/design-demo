@@ -1,26 +1,27 @@
-name: "activities"
-version: "1.0.0"
+name: activities
+version: 1.0.0
 config-version: 2
-profile: "activities"
-
-clean-targets: ["target", "dbt_packages"]
-
+profile: activities
+clean-targets:
+- target
+- dbt_packages
 vars:
   load_selection:
-    "activities": {mode: latest}
+    activities:
+      mode: latest
   cyber_dbt:
     landing_path_env_vars:
-      "activities": DLT_LANDING_PATH
-
+      activities: DLT_LANDING_PATH
+  custom_run_started_at: '2027-02-06T09:00:00Z'
 models:
-  elementary:
-    +schema: elementary
   cyber_dbt:
     selected_loads:
       +enabled: true
-      +tags: ["activities_reporting"]
-  "activities":
-    +tags: ["activities_reporting"]
+      +tags:
+      - activities_reporting
+  activities:
+    +tags:
+    - activities_reporting
     staging:
       +schema: staging
       +materialized: table
@@ -32,3 +33,5 @@ models:
       +materialized: table
       rpt_activities:
         +alias: rpt_activities_by_zone
+  elementary:
+    +schema: elementary

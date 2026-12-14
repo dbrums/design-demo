@@ -2,10 +2,12 @@
 
 Build the [learning activity walkthrough](../../demo-walkthrough.md) as one
 Airflow pipeline using prepared JSONL files, dlt, the local data lake, dbt on
-DuckDB, and the shared Oracle publisher. Invoke drives preparation and the live
-steps. The PostgreSQL replicas and dashboard shown in the walkthrough are
-story context. The live demo starts at the local source folder and ends at
-Oracle queries.
+DuckDB, and the shared Oracle publisher. Invoke prepares files and tables.
+Before the demo, the presenter runs Copier, the local pipeline, and the
+profilers. Live, the presenter shows the saved reports, demonstrates a
+dbt-bouncer failure, and runs Airflow. The PostgreSQL replicas and dashboard
+shown in the walkthrough are story context. The live pipeline starts at the
+local source folder and ends at Oracle queries.
 
 Review each phase at its checkpoint before starting the next one.
 
@@ -37,9 +39,9 @@ build-only replay examples explicitly set `publish: false`.
 ## Phase 2. Prepare the fixtures and wire local ingestion
 
 - Add Invoke to the locked development dependencies and put the collection in
-  `demo_tasks.py`. Add `prepare`, `reset`, and `run --step=NNNN` around the same
-  activities DAG used throughout the walkthrough. Use the locked project and
-  Airflow environments for their respective commands.
+  `activities_demo/tasks.py`. Use `prepare` to generate fixtures, `release --step=NNNN`
+  to release each batch, and `install-ingest` to copy the dlt source. The
+  presenter triggers the same DAG manually and uses the locked environments.
 - Generate deterministic numbered JSONL fixtures under
   `activities_demo/fixtures/`. Keep the walkthrough's GUIDs, scores,
   and UTC timestamps fixed. Give each normal batch 1,000 rows, including 500
@@ -53,14 +55,14 @@ build-only replay examples explicitly set `publish: false`.
   one rename so dlt sees a complete batch. Use the existing filename-cursor
   pattern to land JSONL in `data_lake/landing/activities/` and select all load
   IDs returned by the ingest run.
-- Have Invoke wait for the exact Airflow run and report its dbt artifact
-  paths. Copy the dlt load IDs from the run's `ingest` task log, including
+- Inspect the exact Airflow run and its dbt artifacts. Copy the dlt load IDs
+  from its `ingest` task log, including
   Batch 3 when ingestion succeeds and the audit fails. Pass those IDs
   explicitly to the replay commands.
 - Isolate the demo's dlt state, DuckDB file, Oracle tables and publication
   checkpoints, and Airflow run artifacts. Reset the demo's working state and
-  initial model configuration between rehearsals while keeping the prepared
-  fixtures available.
+  generated dbt project between rehearsals while keeping the prepared fixtures
+  available.
 
 **Review checkpoint** — Preparation produces the same fixtures on repeat.
 Release two files in order and verify their landing files, completed-load
@@ -73,7 +75,7 @@ an empty load list. A timed-out invocation resumed the same Airflow run.
 Reset preserved all 32 prepared files, and Batch 1 loaded again afterward.
 At this checkpoint the Activities DAG ran ingestion only.
 
-[Invoke collection](../../demo_tasks.py) ·
+[Invoke collection](../../activities_demo/tasks.py) ·
 [Filesystem ingest pattern](../../airflow/dags/support/inventory/ingest.py) ·
 [Shared ingestion](../../airflow/dags/support/common/ingestion.py)
 
@@ -95,10 +97,17 @@ At this checkpoint the Activities DAG ran ingestion only.
   Stamp accepted DuckDB inserts and updates with a fresh UTC
   `_last_updated_at`. The source `updated_at` orders activity versions, and the
   internal timestamp identifies changes for Oracle publication.
-- Add the `scaffold`, `profile`, and `conventions` Invoke tasks. Extract Batches
-  1–3 via dlt into developer-local landing and build `staging.stg_activities`
-  in a developer-local DuckDB database. Run Testgen and fg-data-profiling on
-  that relation. Rehearse a missing Oracle merge key with dbt-bouncer.
+- Run dlt against Batch 1 after installing the ingest module. Use
+  `setup-local-duckdb` to create the developer database and run the prepared
+  SQL in DuckDB to build `raw.activities` from the completed loads. Keep the
+  developer's data and dbt artifacts under `data_lake_local/`. Run Copier
+  directly and use `install-models` to populate the dbt project in
+  `airflow/dags/support/activities/`, the same path used by Airflow.
+  Build `staging.stg_activities` from the same landed files and run Testgen
+  and fg-data-profiling on that relation. Use `install-tests` to add the reviewed
+  data tests before the demo. Live, show the saved reports, remove and restore
+  the Oracle merge key for the dbt-bouncer demonstration, then run
+  `create-initial-table`.
 
 **Review checkpoint** — Batch 1 lands both windows and publishes Winter scores
 for both zones, including Quiz 1 at 70.0 and Quiz 2 at 80.0. Batch 2 updates
@@ -139,17 +148,16 @@ missing Oracle merge key and passed all 97 checks after it was restored.
   Use a distinct target alias so its publication checkpoint starts clean.
 - While the demo DAG is idle, archive its original DuckDB file so the same
   pipeline can start with a fresh database at its configured path. Pass the
-  completed dlt load IDs for Batches 1–3 to `replay`
-  with the Winter filter in place and publish to the revised Oracle target.
-- Remove the Winter filter and run `replay-stale` against the rebuilt DuckDB.
+  completed dlt load IDs for Batches 1–3 to a manual Airflow replay with the
+  Winter filter in place and publish to the revised Oracle target.
+- Run `include-fall` and trigger a manual replay against the rebuilt DuckDB.
   Pass only the load ID for Batch 1, which contains the Fall records. Its older
   Winter score must reach the merge, where `merge_update_condition` protects the
   newer row. The newly inserted Fall row gets a fresh publication timestamp
   and the same run publishes it to Oracle.
-- Let Invoke deploy static SQL and YAML to the separate rehearsal project
-  between completed runs. The Airflow deployment keeps the same project
-  path, database path, and selector throughout. Reset restores the initial
-  project files.
+- Let Invoke update the generated rehearsal project between completed runs.
+  The Airflow deployment keeps the same project path, database path, and
+  selector name throughout. Reset archives the project for a new Copier run.
 
 **Review checkpoint** — Batch 3 fails the intended audit. Recovery publishes
 Quiz 1 at 85.0, Quiz 2 at 80.0, Quiz 3 at 95.0, and Quiz 4 at 60.0. Quizzes 1
@@ -166,7 +174,7 @@ finished with 2,999 rows. Reset restored the initial model and cleared both
 Oracle targets and watermarks while keeping all 32 prepared files.
 
 [Walkthrough recovery scenes](../../demo-walkthrough.md#3-batch-3-fails-the-cross-zone-id-audit) ·
-[Revised Oracle target migration](../../oracle/migrations/009_create_activities_by_zone.sql) ·
+[Revised Oracle target migration](../../activities_demo/oracle_migrations/009_create_activities_by_zone.sql) ·
 [Oracle integration tests](../../tests/integration/test_publisher_oracle.py)
 
 ## Phase 5. Add and publish the Python aggregate
@@ -183,8 +191,8 @@ Oracle targets and watermarks while keeping all 32 prepared files.
 **Review checkpoint** — dbt-bouncer accepts the lineage. One replay builds and
 publishes the activity and aggregate outputs from the retained data.
 
-Verified with an isolated Airflow and Oracle rehearsal. `replay --with-aggregate`
-built the activity detail, the Python aggregate, and the contracted reporting
+Verified with an isolated Airflow and Oracle rehearsal. Adding the Python
+model and triggering a replay built the activity detail, the Python aggregate, and the contracted reporting
 table from the three completed loads. dbt-bouncer passed all 153 checks with
 both outputs enabled. Oracle received nine summary rows covering 251 Fall and
 2,748 Winter activities. The published counts and averages matched a SQL
@@ -192,13 +200,14 @@ aggregation of the Oracle detail. The activity publisher sent zero detail
 rows because the replay did not change them. The summary uses replace
 publication to reflect the complete current set of groups on each build.
 
-[Score summary migration](../../oracle/migrations/010_create_activity_score_summary.sql) ·
+[Score summary migration](../../activities_demo/oracle_migrations/010_create_activity_score_summary.sql) ·
 [dbt-bouncer configuration](../../dbt-bouncer.yml)
 
 ## Phase 6. Demonstrate Elementary with Batch 4
 
-- Keep Elementary's three staging tests in the checked-in project. Run the
-  warning alongside the activity and score summary models. Register both
+- Keep Elementary's three staging tests in the checked-in project and add
+  them to the demo project with `install-elementary`. Run them alongside
+  the activity and score summary models. Register both
   reporting models with the Learning Analytics dashboard exposure.
 - Use dlt's actual load completions for load eligibility and freshness. Keep
   each `(zone, activity_id, updated_at)` version once in staging with its
@@ -209,10 +218,10 @@ publication to reflect the complete current set of groups on each build.
   `activities_demo/fixtures/baseline/`. The pinned Elementary release defaults
   to seven training buckets. The supplemental history supplies a 14-day
   training window with the detection day held out.
-- Run `anomaly --case=...` in a separate deployment of the same static DAG.
-  Invoke stages the baseline and chosen variant for ordinary dlt extraction.
-  It sets Elementary's evaluation date in the deployed dbt configuration and
-  prepares fresh monitoring state and Oracle targets on each run.
+- Run `install-elementary --case=...` to add the dependency and configure
+  Elementary's evaluation date. Release the baseline and chosen variant
+  together, then trigger a normal Airflow run in the existing deployment.
+  The baseline and Batch 4 become part of the existing reporting tables.
 
 | Case | Signal to verify |
 | --- | --- |
@@ -221,25 +230,25 @@ publication to reflect the complete current set of groups on each build.
 | `mix` | Practice C drops and quiz A rises in the affected zone while the total count stays near normal. |
 
 **Review checkpoint** — Each case raises its expected warning, the required
-tests pass, and Oracle publishes both outputs to the monitoring targets.
+tests pass, and Oracle updates both existing reporting tables.
 Redelivery of an already-landed version preserves its first successful arrival
 and leaves the daily counts intact.
 
-Verified with a local Airflow and Oracle rehearsal. All three cases warned and
-published both outputs. The model regression test confirmed that redelivery
-preserves the version's first successful arrival.
+Verified the score case in the live sequence against local Airflow and Oracle.
+The zone 2 quiz A zero-score rate reached 100% against a 2.6% baseline. The
+warning allowed publication, and the two Oracle outputs represented 24,999
+activities. The model regression test covers completed redelivery.
 
-[Anomaly Oracle targets migration](../../oracle/migrations/011_create_activities_anomaly_targets.sql) ·
-[Existing Elementary pilot](../../tooling/inventory_anomaly/run.py)
+[Live walkthrough](../../demo-walkthrough.md#install-elementary-and-run-batch-4)
 
 ## Phase 7. Rehearse on the demo server
 
 - Verify Python 3.13 or newer, uv, Bash, both locked environments, dbt package
   installation, and the profiling environment. Confirm Airflow access, DAG
-  discovery, and that workers can read the same demo paths. Check Oracle
-  connectivity, grants, demo tables, and publication checkpoint DDL. Start or
-  connect to the services using their CLIs or Invoke tasks and rehearse with
-  dependencies already installed.
+  discovery, and that workers can read the same demo paths. Connect to the
+  existing Oracle service as the demo `reporting` user. Verify that Invoke can
+  create the Activities targets and the publication watermark table, then
+  rehearse with dependencies already installed.
 - Run the Airflow unit tests in the Airflow environment and the generator,
   dlt, and model tests in the project environment. Run the opt-in Oracle
   integration tests against scratch targets and confirm the dbt-bouncer
@@ -250,7 +259,7 @@ preserves the version's first successful arrival.
 
 | Rehearsal step | Expected result |
 | --- | --- |
-| Batch 1 | Copier, profiling, and dbt-bouncer demos work. Both zones publish Winter results. |
+| Batch 1 | Show the saved profiles and the missing merge key failure. Both zones publish Winter results. |
 | Batch 2 | Quiz 1 updates to 85.0 and Quiz 3 lands late with its original completion date. |
 | Batch 3 and key repair | The audit blocks publication. A full replay publishes both activities sharing the GUID under distinct keys. |
 | Targeted replay | Batch 1 adds Fall in Oracle and Quiz 1 stays at 85.0. |

@@ -1,15 +1,58 @@
 import json
 import shutil
+import sqlite3
 from collections import Counter
+from contextlib import closing
 from datetime import datetime, timedelta
+from subprocess import CompletedProcess
 
+import pytest
+from invoke.exceptions import Exit
 from support.common.ingestion import run_ingest
 
-from tooling.activities_demo.fixtures import FALL_QUIZ, QUIZ_1, QUIZ_3, prepare_fixtures
+from activities_demo import tasks as demo_tasks
+from activities_demo.fixtures import FALL_QUIZ, QUIZ_1, QUIZ_3, prepare_fixtures
 
 
 def rows(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_install_ingest_recreates_the_dag_support_module(tmp_path, monkeypatch):
+    support = tmp_path / "dags/support"
+    demo = tmp_path / "demo"
+    monkeypatch.setattr(demo_tasks, "SUPPORT", support)
+    monkeypatch.setattr(demo_tasks, "DEMO", demo)
+
+    demo_tasks.install_ingest.body(None)
+    deployed = support / "activities/ingest.py"
+    assert deployed.read_bytes() == demo_tasks.INGEST_SOURCE.read_bytes()
+    demo_tasks.install_ingest.body(None)
+
+
+def test_reset_accepts_uninitialized_airflow_but_checks_existing_runs(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "airflow.db"
+    events = iter(
+        [
+            CompletedProcess([], 1, "", "Database migration required."),
+            CompletedProcess([], 0, f"sqlite:///{database}", ""),
+            CompletedProcess([], 1, "", "Database migration required."),
+            CompletedProcess([], 0, f"sqlite:///{database}", ""),
+            CompletedProcess([], 0, '[{"state": "queued"}]', ""),
+        ]
+    )
+    monkeypatch.setattr(demo_tasks, "airflow_cli", lambda *_: next(events))
+    demo_tasks.require_idle(allow_uninitialized=True)
+
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute("CREATE TABLE dag_run (state TEXT)")
+
+    with pytest.raises(Exit, match="Database migration required"):
+        demo_tasks.require_idle(allow_uninitialized=True)
+    with pytest.raises(Exit, match="Wait for the queued Activities run"):
+        demo_tasks.require_idle(allow_uninitialized=True)
 
 
 def test_activities_fixtures_are_repeatable_and_keep_the_walkthrough_scenarios(

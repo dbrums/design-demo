@@ -16,9 +16,16 @@ airflow/.venv/
 *.duckdb
 *.duckdb.wal
 data_lake/
+/data_lake_local/
 inventory_source_data/
 activities_source_data/
-/activities_demo/
+/activities_demo/.lock
+/activities_demo/fixtures/
+/activities_demo/previous-*/
+/activities_demo/profiling/
+/activities_demo/project/
+/activities_demo/rehearsal/
+/activities_demo/state/
 airflow/dags/support/cwe/dbt/logs/
 airflow/dags/support/cwe/dbt/target/
 airflow/dags/support/cwe/dbt/dbt_packages/

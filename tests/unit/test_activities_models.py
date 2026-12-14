@@ -9,23 +9,65 @@ from pathlib import Path
 import duckdb
 from support.common.ingestion import run_ingest
 
-from tooling.activities_demo.fixtures import (
+from activities_demo.fixtures import (
     FALL_QUIZ,
     QUIZ_1,
     QUIZ_2,
     QUIZ_3,
     prepare_fixtures,
 )
-from tooling.activities_demo.project import prepare_project
+from activities_demo.project import (
+    add_aggregate,
+    add_package,
+    add_tests,
+    include_fall,
+    install_models,
+    repair_key,
+)
 
-PROJECT = Path("airflow/dags/support/activities/dbt")
+SHARED_PACKAGE = Path(__file__).resolve().parents[2] / "airflow/dags/support/common/dbt"
 
 
 def test_activities_keep_newer_versions_and_audit_guids_across_loads(
-    tmp_path, monkeypatch, installed_dbt_project
+    tmp_path, monkeypatch
 ):
-    canonical = installed_dbt_project(PROJECT)
-    project = tmp_path / "deployment"
+    project = tmp_path / "activities/dbt"
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "copier",
+            "copy",
+            "--defaults",
+            "-d",
+            "project_name=activities",
+            "-d",
+            "source_name=activities",
+            "-d",
+            "resource_name=activities",
+            "-d",
+            "resource_key=activity_id",
+            "templates/dbt-project",
+            str(project),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    shared = tmp_path / "common/dbt"
+    shared.parent.mkdir()
+    shared.symlink_to(SHARED_PACKAGE, target_is_directory=True)
+    install_models(project)
+    add_tests(project)
+    add_package(project, "dbt-labs/dbt_utils")
+    deps = subprocess.run(
+        [sys.executable, "-m", "dbt.cli.main", "deps", "--project-dir", str(project)],
+        env={**os.environ, "DBT_SEND_ANONYMOUS_USAGE_STATS": "false"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert deps.returncode == 0, deps.stdout + deps.stderr
     database = tmp_path / "activities.duckdb"
     landing = tmp_path / "landing"
     fixtures = tmp_path / "fixtures"
@@ -45,8 +87,7 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
         )["load_ids"]
         return load_id
 
-    def build(load_ids, *, expected=0, scene="initial", db=database):
-        prepare_project(canonical, project, scene)
+    def build(load_ids, *, expected=0, db=database):
         selection = {"activities": {"mode": "load_ids", "load_ids": load_ids}}
         result = subprocess.run(
             [
@@ -109,7 +150,8 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
     assert failed[0].startswith("test.activities.unique_rpt_activities_activity_pk.")
 
     rebuilt = tmp_path / "activities_by_zone.duckdb"
-    build([first, second, third], scene="key_repair", db=rebuilt)
+    repair_key(project)
+    build([first, second, third], db=rebuilt)
 
     def by_zone(activity_id):
         with duckdb.connect(str(rebuilt), read_only=True) as connection:
@@ -128,7 +170,8 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
     assert winter[0][2] != winter[1][2]
     assert by_zone(FALL_QUIZ) == []
 
-    build([first], scene="fall", db=rebuilt)
+    include_fall(project)
+    build([first], db=rebuilt)
     assert by_zone(QUIZ_1) == winter
     [fall] = by_zone(FALL_QUIZ)
     assert fall[:2] == (1, 76.0)
@@ -142,7 +185,8 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
             """
         ).fetchone() == (0,)
 
-    build([first, second, third], scene="python", db=rebuilt)
+    add_aggregate(project)
+    build([first, second, third], db=rebuilt)
     manifest = json.loads((project / "target/manifest.json").read_text())["nodes"]
     results = json.loads((project / "target/run_results.json").read_text())["results"]
     successful_publications = {
@@ -194,6 +238,6 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
     before = quiz_versions()
     shutil.copyfile(fixtures / "batch-0001.jsonl", fixtures / "batch-0004.jsonl")
     redelivered = land(4)
-    build([redelivered], scene="python", db=rebuilt)
+    build([redelivered], db=rebuilt)
     assert quiz_versions() == [(70.0, before[0][1], True), (85.0, before[1][1], False)]
     assert by_zone(QUIZ_1) == winter

@@ -129,25 +129,27 @@ are in 2026 and January and February dates are in 2027.
 Each normal batch has 1,000 records, with 500 per zone including the focus
 records. Fill the rest with ordinary activities using unique GUIDs, all four
 valid type and subtype pairs, and varied scores and completion times. Use
-the staging rows from Batches 1–3 for Testgen and fg-data-profiling. The
-profiling task lands those batches through dlt and builds
-`staging.stg_activities` in a separate developer-local DuckDB database.
+the staging rows from Batch 1 for Testgen and fg-data-profiling. Land Batch 1
+through dlt in the developer's local lake, inspect it in DuckDB, then build
+`staging.stg_activities` from the same landing files.
 Filter the live activity queries to the focus GUIDs.
 
 ## Walkthrough
 
 ### 1. Batch 1 publishes Winter scores for both zones
 
-Scaffold the dbt project with Copier and point out how it selects completed
-loads. Open the fg-data-profiling report on the generated activities and
-review a Testgen suggestion. The grading rules support checking for scores
-from 0.0 to 100.0, even if the sample has a narrower range. Use dbt-bouncer to
-show what happens if we omit the Oracle merge key from the model configuration.
-Restore it before running the pipeline.
+Mention that Copier scaffolded the dbt project. Open the saved Batch 1
+profiling report and Testgen suggestions. Point out the score range and the
+suggestion that `activity_id` is unique. The grading rules define the score
+range, and the sample supports the team's initial assumption about GUIDs.
+[Profiling report](activities_demo/profiling/stg_activities.html) · [Testgen suggestions](activities_demo/profiling/testgen.yml)
+
+Temporarily remove `unique_key: [activity_pk]` from the reporting YAML and
+run dbt-bouncer. Show the Oracle merge key error, then restore the line.
 
 Learning Analytics asks for Winter results, so dbt filters to
-`testing_window = 'Winter'`. On Monday, copy batch `0001` into the source
-folder and run the pipeline. Follow Quiz 1 from the local source file through
+`testing_window = 'Winter'`. Create the Oracle target with Invoke and
+trigger the DAG in Airflow. Follow Quiz 1 from the local source file through
 dlt to the retained JSONL and its completion record in the data lake. Show
 that the Fall quiz is in landing. In the Airflow run, open the `ingest` task
 log and copy the `load_ids` value from `Done. Returned value was:`. Open the
@@ -192,23 +194,12 @@ Oracle merge. Show where the run stopped and query Oracle for the last
 validated scores. Copy Batch 3's dlt load ID from the successful `ingest`
 task in the failed run. This is the write–audit–publish example.
 
-Derive the reporting key from `(zone, activity_id)`. Add required tests for
-the new key's uniqueness and non-null values. Point the demo pipeline at a
-fresh DuckDB file and a clean Oracle table under the new key. Pass the three
-dlt load IDs to `replay`, including the completed load from the failed run.
-Invoke checks the dlt completion markers and sends the supplied IDs to dbt.
-The task deploys the corrected SQL into the rehearsal project, archives the
-original DuckDB file, and rebuilds at the configured database path. The
-required tests pass before publication to `reporting.rpt_activities_by_zone`.
-
-```sh
-uv run --locked invoke -c demo_tasks replay \
-  --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"
-```
-
-Set the three shell variables above to the actual IDs copied from each
-`ingest` log, without the surrounding brackets. If an ingest returned more
-than one ID, include each one in the comma-separated list.
+Derive the reporting key from `(zone, activity_id)` and keep the required
+uniqueness and non-null tests. Run `demo repair-key` to deploy the corrected
+SQL, archive the old DuckDB database, and create a clean Oracle table with
+its own publication watermark. Trigger a manual replay in `all` mode to read
+the completed loads for Batches 1–3. Oracle publishes to `reporting.rpt_activities_by_zone`
+after the required tests pass.
 
 Query Oracle for **Quiz 1 at 85.0, Quiz 2 at 80.0, Quiz 3 at 95.0, and Quiz 4
 at 60.0**. Point out the two zones for the shared GUID and the retained load
@@ -229,14 +220,9 @@ order by activity_id, zone;
 ### Replay Batch 1 to add the Fall results
 
 After the full rebuild, Learning Analytics asks to compare Fall and Winter.
-`replay-stale` deploys the SQL without the Winter filter and keeps the revised
-key and `testing_window` column. Batch 1 is the only load with Fall records. Pass its
-dlt load ID to replay it alone against the rebuilt demo DuckDB and publish
-the result to the same Oracle table.
-
-```sh
-uv run --locked invoke -c demo_tasks replay-stale --load-id="$BATCH1_LOAD_ID"
-```
+Run `demo include-fall` to remove the Winter filter. Batch 1 is the only
+load with Fall records. Trigger a manual replay with just that load ID against
+the rebuilt DuckDB database and publish to the same Oracle table.
 
 | Incoming from Batch 1 | Current DuckDB before replay | Result with the merge condition |
 | --- | --- | --- |
@@ -252,19 +238,15 @@ Learning Analytics hands over its notebook. Open the dbt Python model and
 show how its pandas `groupby` counts activities and averages their current
 scores by UTC completion date, zone, and testing window. The SQL reporting
 model applies the publication contract over that result.
-[Python model](airflow/dags/support/activities/dbt/models/intermediate/int_activity_score_summary.py)
+[Python model](activities_demo/dbt_models/models/intermediate/int_activity_score_summary.py)
 
 Open the dashboard exposure in the dbt project to show that Learning
 Analytics owns the dashboard and that it depends on both reporting models.
-[Dashboard exposure](airflow/dags/support/activities/dbt/models/reporting/_reporting__exposures.yml)
+[Dashboard exposure](activities_demo/dbt_models/models/reporting/_reporting__exposures.yml)
 
-Reprocess the same Batches 1–3 to build the detail and summary together.
-Use the same load IDs from the recovery replay.
-
-```sh
-uv run --locked invoke -c demo_tasks replay --with-aggregate \
-  --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"
-```
+Run `demo install-aggregate` to add the Python model, its reporting model
+and tests, and the Oracle summary table. Trigger another manual replay in
+`all` mode while only Batches 1–3 are in landing.
 
 Query the published summary in Oracle.
 
@@ -276,19 +258,17 @@ order by activity_date, zone, testing_window;
 
 ### 5. Batch 4 triggers an Elementary warning
 
-Start with the score distribution case.
+Run `demo install-elementary --case=score`. Invoke installs Elementary in
+the existing dbt project and releases the 21 supplemental days together with
+the selected `batch-0004.jsonl`. Trigger a normal run in the same Airflow DAG.
+The supplemental days become part of the existing Oracle reporting tables.
+dlt records when the files actually landed for freshness, and Elementary
+groups versions by their upstream `updated_at` day.
 
-```sh
-uv run --locked --env-file .env invoke -c demo_tasks anomaly --case=score
-```
-
-Use the separate monitoring workspace described below. Invoke stages the
-21 supplemental days from `activities_demo/fixtures/baseline/` alongside the
-selected `batch-0004.jsonl`, then runs the same DAG. dlt records the actual
-completion time for freshness. Elementary groups the delivered versions by
-their upstream `updated_at` day. The monitoring project sets Elementary's
-evaluation time to February 6, 2027 using its standard configuration. Each
-case starts with a clean monitoring database, dlt cursor, and Oracle targets.
+The dbt project sets Elementary's evaluation time to February 6, 2027, the
+day after the fixture's anomaly date. Choose the variant before releasing
+Batch 4. The released JSONL files are immutable, so start a fresh rehearsal
+to show a different variant.
 
 Three daily batches give only two training buckets when the detection day is
 held out. Elementary defaults to seven training buckets. The supplemental
@@ -298,9 +278,9 @@ files let the demo use a 14-day training window at that default.
 The score batch is fresh, the row count looks normal, and the scores pass
 the required range test. In the Airflow `transform` task, look for
 `activities_zero_score_spike`. The `publish` task still succeeds. Query
-`reporting.rpt_activities_anomaly` and `reporting.rpt_activity_score_anomaly`
-in Oracle to show what was published. The stored Elementary result is in the
-monitoring workspace's `data_lake/activities.duckdb`.
+`reporting.rpt_activities_by_zone` and `reporting.rpt_activity_score_summary`
+for February 5 in Oracle to show what was published. The stored Elementary
+result is in the same `data_lake/activities.duckdb` used by the earlier runs.
 
 ```sql
 select bucket_start, value as zero_percent, average as baseline_zero_percent
@@ -316,113 +296,213 @@ from dbt_test__audit.activities_zero_score_spike;
 Run these checks as warnings. The earlier ID audit stopped publication when
 the reporting key was invalid.
 
-## Step through the demo with Invoke
+## Prepare before the demo
 
-Run the commands from the repository root. The implemented steps cover the
-three numbered batches, both recovery replays, the Python handoff, and the
-Elementary rehearsal.
+Run from the repository root. Use an existing Oracle service with a dedicated
+`reporting` user for the demo and a fresh local rehearsal workspace. The
+account needs permission to connect and create tables in its own schema, plus
+quota on its tablespace. Use the same Oracle connection settings for Invoke
+and Airflow. Put them in `.env` using the values for your demo service.
 
-For a local rehearsal, install both locked environments and start Airflow in
-its own terminal.
+```dotenv
+ORACLE_HOST=your-oracle-host
+ORACLE_PORT=1521
+ORACLE_SERVICE_NAME=your-oracle-service
+ORACLE_REPORTING_PASSWORD=your-reporting-password
+```
+
+Install the two uv environments before the demo.
 
 ```sh
 uv sync --locked
 uv sync --project airflow --locked
-uv run --locked dbt deps --project-dir airflow/dags/support/activities/dbt
-uv run --locked dbt deps --project-dir tooling/activities_demo/dbt_profile
+```
+
+Use these settings in the demo terminal and the terminal that starts Airflow.
+Copier and Invoke build the dbt project in `airflow/dags/support/activities/`
+alongside the dlt module. Use that same code from your terminal and Airflow.
+Airflow uses `data_lake/` as the production lake. The developer's landing
+files, dlt state, DuckDB database, dbt logs, and dbt artifacts live under
+`data_lake_local/`. Demo tasks, fixtures, and prepared code live under
+`activities_demo/`.
+
+```sh
 export ACTIVITIES_WORKSPACE="$PWD"
-export ACTIVITIES_DBT_PROJECT_DIR="$ACTIVITIES_WORKSPACE/activities_demo/project"
-uv run --locked invoke -c demo_tasks prepare
-export AIRFLOW_HOME="$PWD/airflow/.airflow-home"
+export DEMO="$PWD/activities_demo"
+export ACTIVITIES_DBT_PROJECT_DIR="$PWD/airflow/dags/support/activities/dbt"
+export ACTIVITIES_SOURCE_DATA_DIR="$ACTIVITIES_WORKSPACE/activities_source_data"
+export PYTHONPATH="$PWD/airflow/dags${PYTHONPATH:+:$PYTHONPATH}"
+export AIRFLOW_HOME="$DEMO/rehearsal/airflow"
 export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
 export AIRFLOW__CORE__LOAD_EXAMPLES=False
-uv run --project airflow --locked --env-file .env airflow standalone
+
+demo() { uv run --locked --env-file .env python -m invoke -r activities_demo -c tasks "$@"; }
+af() { uv run --project airflow --locked --env-file .env airflow "$@"; }
 ```
 
-Start the local Oracle service with `docker compose up -d oracle`. Fresh
-volumes create the Activities tables, including the two anomaly targets. For
-an existing volume, apply each migration once if its tables are missing. The
-publication watermarks table must already exist.
-[Initial table migration](oracle/migrations/008_create_activities.sql) ·
-[Revised table migration](oracle/migrations/009_create_activities_by_zone.sql) ·
-[Score summary migration](oracle/migrations/010_create_activity_score_summary.sql) ·
-[Anomaly targets migration](oracle/migrations/011_create_activities_anomaly_targets.sql)
+### Prepare Batch 1 and the developer lake
 
 ```sh
-docker compose exec -T oracle sqlplus -s '/ as sysdba' \
-  < oracle/migrations/008_create_activities.sql
-docker compose exec -T oracle sqlplus -s '/ as sysdba' \
-  < oracle/migrations/009_create_activities_by_zone.sql
-docker compose exec -T oracle sqlplus -s '/ as sysdba' \
-  < oracle/migrations/010_create_activity_score_summary.sql
-docker compose exec -T oracle sqlplus -s '/ as sysdba' \
-  < oracle/migrations/011_create_activities_anomaly_targets.sql
+demo prepare
+demo release --step=0001
+demo install-ingest
+
+export DEV_LAKE="$ACTIVITIES_WORKSPACE/data_lake_local"
+uv run --locked python -m activities_demo.extract --data-lake "$DEV_LAKE"
+find "$DEV_LAKE/landing/activities" -type f
 ```
 
-Use the same Airflow configuration, `ACTIVITIES_WORKSPACE`, and
-`ACTIVITIES_DBT_PROJECT_DIR` in the terminal running Invoke. The DAG defaults
-to the checked-in dbt project. The deployment above points it at a rehearsal
-copy whose SQL and configuration Invoke updates between completed runs.
-List the tasks with `uv run --locked invoke -c demo_tasks --list`.
-
-For monitoring, stop the main instance and start the same DAG with these
-settings in both terminals. The fixture directory points to the batches
-already prepared for the main rehearsal.
+The developer lake has its own cursor. During the demo, Airflow starts with
+the production cursor and extracts Batch 1. For a rehearsal check, run the
+optional inspection script to confirm that the developer lake contains 500
+rows per zone.
+[Inspection SQL](activities_demo/inspect_landing.sql)
 
 ```sh
-export ACTIVITIES_WORKSPACE="$PWD/activities_demo/monitoring"
-export ACTIVITIES_DBT_PROJECT_DIR="$ACTIVITIES_WORKSPACE/activities_demo/project"
-export ACTIVITIES_FIXTURES_DIR="$PWD/activities_demo/fixtures"
-export AIRFLOW_HOME="$ACTIVITIES_WORKSPACE/airflow"
-export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
-export AIRFLOW__CORE__LOAD_EXAMPLES=False
+demo setup-local-duckdb
+duckdb -bail "$DEV_LAKE/activities.duckdb" < activities_demo/inspect_landing.sql
 ```
 
-Run `uv run --locked invoke -c demo_tasks prepare` and start Airflow using
-the same `standalone` command above. Run the `anomaly` commands with the
-monitoring deployment active.
+### Scaffold the dbt project and add Activities models
 
-`prepare` writes the fixtures under `activities_demo/fixtures/` by default.
-`run` releases one file to `activities_source_data/` and waits for its exact
-Airflow run. Land the files in numerical order. If waiting times out, run the
-same command to resume waiting. Open each exact run's `ingest` task log for
-the dlt load IDs. Repeating a successfully landed file produces an empty
-load list there. If only Oracle publication fails, retry the failed publish task
-in that Airflow run to reuse its completed dbt build. Airflow audits the
-combined DuckDB state before merging changed rows into Oracle. Invoke writes
-the run result under `activities_demo/state/runs/`. DuckDB and dbt artifacts
-are in `data_lake/`. `profile` writes `stg_activities.html` and `testgen.yml`
-under `activities_demo/profiling/`.
-For Batch 3, Invoke checks that Airflow marked the run failed and that the
-reporting GUID test was the only failed dbt check. Other failures still stop
-the rehearsal.
+```sh
+uv run --locked copier copy --defaults \
+  -d project_name=activities -d source_name=activities \
+  -d resource_name=activities -d resource_key=activity_id \
+  templates/dbt-project "$ACTIVITIES_DBT_PROJECT_DIR"
 
-Use a dedicated Oracle demo database when running independent rehearsals.
-Each `ACTIVITIES_WORKSPACE` has its own local paths, and every workspace uses
-the same Activities tables and detail watermarks within the configured
-Oracle database.
-Use `reset --oracle` with the demo Oracle credentials for a fresh rehearsal
-after publishing. It clears the Activities tables and detail checkpoints,
-removes the released files, landing data, and DuckDB files for the active
-workspace, and restores the initial GUID and Winter-only model.
-Prepared fixtures remain available for reuse.
-[Invoke collection](demo_tasks.py)
+demo install-models
+```
 
-| Command | What to do or show |
-| --- | --- |
-| `uv run --locked invoke -c demo_tasks prepare` | Generate the numbered batches, the Elementary baseline, and the Batch 4 variants. Deploy the initial rehearsal project. |
-| `uv run --locked --env-file .env invoke -c demo_tasks reset --oracle` | Clear the demo source, dlt state, landing area, DuckDB, and Activities Oracle data and watermark. Reuse the prepared fixtures. |
-| `uv run --locked invoke -c demo_tasks scaffold` | Show the Copier scaffold in a scratch directory. |
-| `uv run --locked invoke -c demo_tasks profile` | Open the fg-data-profiling report and review Testgen's suggestions. |
-| `uv run --locked invoke -c demo_tasks conventions` | Show the missing merge-key failure with dbt-bouncer, restore the key, and rerun. |
-| `uv run --locked invoke -c demo_tasks run --step=0001` | Copy in Batch 1 and run through Oracle. Repeat with `--step=0002` to show the late upload and score correction. |
-| `uv run --locked invoke -c demo_tasks run --step=0003` | Copy in Batch 3, show the expected key audit failure in Airflow, and query `reporting.rpt_activities` for the Batch 2 results. |
-| `uv run --locked invoke -c demo_tasks replay --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"` | Switch to the zone key, rebuild from Batches 1–3 with the Winter-only filter, and query `reporting.rpt_activities_by_zone`. |
-| `uv run --locked invoke -c demo_tasks replay-stale --load-id="$BATCH1_LOAD_ID"` | Include both windows and replay Batch 1 against the rebuilt DuckDB. Query the revised table for the Fall quiz at 76.0 and Quiz 1 at 85.0. |
-| `uv run --locked invoke -c demo_tasks replay --with-aggregate --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"` | Enable the Python model, replay Batches 1–3 with both windows, and publish the detail and score summary. The summary stays enabled for later runs until reset. |
-| `uv run --locked --env-file .env invoke -c demo_tasks anomaly --case=score` | In the monitoring deployment, load the baseline and the selected Batch 4. The other cases are `volume` and `mix`. |
+Inspect the dbt project after Copier and again after `install-models`. Invoke
+reads the prepared model files from `activities_demo/dbt_models/` and
+adds them to the generated project.
 
-The monitoring fixtures contain 21 upstream update days with roughly 500
-versions per zone each day. Staging keeps each
-`(zone, activity_id, updated_at)` version once, so a redelivery of the same
-version leaves the daily counts intact.
+### Save the profiling reports and verify dbt-bouncer
+
+Use the existing Batch 1 landing files and developer DuckDB. dbt builds staging
+from the landed JSONL, and both profiling tools read `staging.stg_activities`.
+Keep both reports open for the live demo. The last two commands verify that
+the project passes the manifest checks before you edit the reporting YAML.
+
+```sh
+dbt_dev() (
+  export DUCKDB_PATH="$DEV_LAKE/activities.duckdb"
+  export DLT_LANDING_PATH="$DEV_LAKE/landing/activities"
+  uv run --locked dbt --log-path "$DEV_LAKE/dbt/logs" "$@" \
+    --profiles-dir "$ACTIVITIES_DBT_PROJECT_DIR" --target-path "$DEV_LAKE/dbt/target"
+)
+
+uv run --locked dbt --log-path "$DEV_LAKE/dbt/logs" deps --project-dir "$ACTIVITIES_DBT_PROJECT_DIR"
+dbt_dev run --project-dir "$ACTIVITIES_DBT_PROJECT_DIR" --select +stg_activities
+
+uv run --locked dbt --log-path "$DEV_LAKE/dbt/logs" deps --project-dir activities_demo/dbt_profile
+mkdir -p "$DEMO/profiling" && dbt_dev compile --quiet --project-dir activities_demo/dbt_profile \
+  --inline "{% do testgen.get_test_suggestions(api.Relation.create(schema='staging', identifier='stg_activities', type='table'), tests=['uniqueness', 'accepted_values', 'range', 'string_length']) %}" \
+  > "$DEMO/profiling/testgen.yml"
+uv run --locked --script activities_demo/profile_staging.py \
+  --database "$DEV_LAKE/activities.duckdb" \
+  --output-dir "$DEMO/profiling"
+
+demo install-tests
+dbt_dev parse --project-dir "$ACTIVITIES_DBT_PROJECT_DIR"
+DBT_PROJECT_DIR="$DEV_LAKE/dbt" uv run --locked dbt-bouncer run --only manifest_checks
+```
+
+Start `af standalone` in the Airflow terminal and sign in before the demo.
+
+## Commands for the live demo
+
+### Show the saved reports and the missing merge key check
+
+Mention Copier and show the [HTML report](activities_demo/profiling/stg_activities.html)
+and [Testgen suggestions](activities_demo/profiling/testgen.yml). In
+`$ACTIVITIES_DBT_PROJECT_DIR/models/reporting/_reporting__models.yml`, remove
+`unique_key: [activity_pk]` under `meta.publish` for `rpt_activities`. Run:
+
+```sh
+dbt_dev parse --project-dir "$ACTIVITIES_DBT_PROJECT_DIR"
+DBT_PROJECT_DIR="$DEV_LAKE/dbt" uv run --locked dbt-bouncer run --only manifest_checks
+```
+
+Show the `Oracle merge requires meta.publish.unique_key` error and restore
+the line before triggering Batch 1.
+
+### Create the initial Oracle table and run Batches 1–3
+
+Invoke connects as `reporting`. `create-initial-table` creates the initial
+GUID-keyed target and creates the shared `publication_watermarks` table if
+needed. `repair-key` creates the zone-keyed target and `install-aggregate`
+creates the summary table at their respective steps. Existing tables are
+reused. For a fresh run on a previously used demo schema, see `reset --oracle`
+below.
+
+```sh
+demo create-initial-table
+```
+
+In the demo terminal, unpause the Activities DAG if needed and trigger each
+run after the previous one finishes.
+
+```sh
+af dags unpause activities_ingest
+af dags trigger activities_ingest --run-id activities-batch-1
+# After Batch 1 succeeds and you inspect its output:
+demo release --step=0002
+af dags trigger activities_ingest --run-id activities-batch-2
+# After Batch 2 succeeds and you inspect its output:
+demo release --step=0003
+af dags trigger activities_ingest --run-id activities-batch-3
+```
+
+You can also trigger from the Airflow UI. Save Batch 1's load IDs from its
+successful `ingest` task log for the targeted Fall replay. Set `BATCH1_LOAD_IDS`
+to the comma-separated list in the demo shell. Wait for Batch 3's failed
+uniqueness audit before applying the repair.
+
+On a reused rehearsal, dlt may already have landed a released filename. An
+empty `load_ids` list means Airflow has no new package to build or publish.
+Use the existing completed load ID to replay that batch. For a fresh
+extraction from Batch 1, reset the rehearsal before preparing and releasing
+the batches again.
+
+### Replay the repaired history, add Fall, and publish the Python aggregate
+
+```sh
+ALL_LOADS='{"run_mode":"replay","load_selection":{"activities":{"mode":"all"}}}'
+demo repair-key
+af dags trigger activities_ingest --run-id activities-rebuild \
+  --conf "$ALL_LOADS"
+
+# After the rebuild publishes:
+demo include-fall
+af dags trigger activities_ingest --run-id activities-fall \
+  --conf "$(demo replay-conf --load-ids="$BATCH1_LOAD_IDS")"
+
+# After the Fall replay publishes:
+demo install-aggregate
+af dags trigger activities_ingest --run-id activities-python \
+  --conf "$ALL_LOADS"
+```
+
+For the Airflow UI, paste the `ALL_LOADS` JSON for either full replay. For the
+Fall replay, print its JSON with `demo replay-conf --load-ids="$BATCH1_LOAD_IDS"`.
+`all` includes every retained, completed Activities load, so run the full
+replays before landing Batch 4 and the Elementary training history. Replay
+publishes automatically after the build and required tests pass.
+
+### Install Elementary and run Batch 4
+
+```sh
+demo install-elementary --case=score
+af dags trigger activities_ingest --run-id activities-batch-4
+```
+
+Inspect the warning in `transform` and confirm that `publish` succeeds.
+Available alternatives are `--case=volume` and `--case=mix`. To repeat with
+the same local workspace and set of Airflow run IDs, use a fresh Airflow
+metadata database. `demo reset --oracle` archives the generated dbt project,
+preserves the fixtures, clears local released data and DuckDB state, and drops
+the three Activities targets in the configured demo Oracle schema. Reset
+while both DuckDB and the DAG are idle. You can also reset a fresh local
+workspace before starting Airflow for the first time.

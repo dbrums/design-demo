@@ -6,18 +6,21 @@ LOAD_PREDICATE = "macro.cyber_dbt.selected_load_predicate"
 
 @check
 def check_staging_dependencies(model, ctx):
-    """Allow one business source and the shared load selector in staging."""
+    """Allow one business source and its load controls in staging."""
     parents = set(model.depends_on.nodes or [])
     business_sources = {
         parent
         for parent in parents
         if parent.startswith("source.") and not parent.endswith("._dlt_loads")
     }
-    unexpected = parents - business_sources - {LOAD_SELECTOR}
+    load_controls = {
+        f"{source.rsplit('.', 1)[0]}._dlt_loads" for source in business_sources
+    }
+    unexpected = parents - business_sources - load_controls - {LOAD_SELECTOR}
     if len(business_sources) != 1 or unexpected:
         fail(
             f"{model.name} must depend on exactly one business source and may also "
-            f"depend on {LOAD_SELECTOR}. Found {sorted(parents)}"
+            f"use its _dlt_loads source and {LOAD_SELECTOR}. Found {sorted(parents)}"
         )
 
     source_id = next(iter(business_sources))

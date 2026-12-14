@@ -1,0 +1,23 @@
+version: 2
+
+models:
+  - name: int_activities_current
+    description: The newest in-scope activity for each zone and source GUID.
+    config:
+      materialized: incremental
+      incremental_strategy: merge
+      unique_key: activity_pk
+      merge_update_condition: DBT_INTERNAL_SOURCE.updated_at > DBT_INTERNAL_DEST.updated_at
+      on_schema_change: fail
+    columns:
+      - name: activity_pk
+        description: Identifier derived from the zone and source GUID.
+        data_type: varchar
+        data_tests: [not_null, unique]
+  - name: int_activity_score_summary
+    description: Python aggregation of current activity scores by completion date, zone, and testing window.
+    columns:
+      - name: activity_score_summary_pk
+        description: Stable identifier for the completion date, zone, and testing window.
+        data_type: varchar
+        data_tests: [not_null, unique]

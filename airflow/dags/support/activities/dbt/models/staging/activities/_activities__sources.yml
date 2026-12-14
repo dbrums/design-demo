@@ -34,20 +34,6 @@ sources:
             )
       - name: "activities"
         description: "Learning activities as delivered by the upstream zones."
-        config:
-          external_location: >-
-            (select landed.*, completed.first_landed_at
-             from read_json_auto(
-               '{{ env_var("DLT_LANDING_PATH") }}/activities/load_date=*/load_id=*/*.jsonl*',
-               hive_partitioning=true, union_by_name=true
-             ) as landed
-             join (
-               select cast(load_id as varchar) as load_id,
-                      min(cast(inserted_at as timestamptz) at time zone 'UTC') as first_landed_at
-               from read_json_auto('{{ env_var("DLT_LANDING_PATH") }}/_dlt_loads/*.jsonl*')
-               where status = 0
-               group by 1
-             ) as completed on cast(landed.load_id as varchar) = completed.load_id)
         columns:
           - name: activity_id
             data_type: varchar

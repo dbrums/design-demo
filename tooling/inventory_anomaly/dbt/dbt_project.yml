@@ -1,8 +1,0 @@
-name: inventory_anomaly_pilot
-version: "1.0.0"
-config-version: 2
-profile: inventory_anomaly_pilot
-
-models:
-  elementary:
-    +schema: elementary

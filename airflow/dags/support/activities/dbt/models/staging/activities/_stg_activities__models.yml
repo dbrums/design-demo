@@ -1,100 +1,135 @@
 version: 2
-
 models:
-  - name: stg_activities
-    description: Activity versions from completed loads, with their first arrival and selection status.
+- name: stg_activities
+  description: Activity versions from completed loads, with their first arrival and
+    selection status.
+  columns:
+  - name: activity_version_pk
+    data_type: varchar
     data_tests:
-      - dbt_utils.expression_is_true:
-          name: activities_valid_type_and_subtype
-          arguments:
-            expression: >-
-              (activity_type = 'quiz' and activity_subtype in ('A', 'B'))
-              or (activity_type = 'practice' and activity_subtype in ('C', 'D'))
-      - dbt_utils.expression_is_true:
-          name: activities_timestamp_order
-          arguments:
-            expression: "completed_at <= loaded_at and loaded_at <= updated_at"
-      - elementary.volume_anomalies:
-          name: activities_volume_drop
-          arguments:
-            <<: &daily
-              timestamp_column: updated_at
-              time_bucket: {period: day, count: 1}
-              training_period: {period: day, count: 14}
-              detection_period: {period: day, count: 1}
-              anomaly_sensitivity: 3
-              exclude_detection_period_from_training: true
-            anomaly_direction: drop
-          config:
-            severity: warn
-            store_failures: true
-      - elementary.dimension_anomalies:
-          name: activities_mix_change
-          arguments:
-            <<: *daily
-            dimensions: [zone, activity_type, activity_subtype]
-            anomaly_direction: both
-          config:
-            severity: warn
-            store_failures: true
-    columns:
-      - name: activity_version_pk
-        data_type: varchar
-        data_tests: [not_null, unique]
-      - name: activity_id
-        data_type: varchar
-        data_tests: [not_null]
-      - name: zone
-        data_type: integer
-        data_tests:
-          - not_null
-          - accepted_values:
-              arguments:
-                values: [1, 2]
-                quote: false
-      - name: activity_type
-        data_type: varchar
-        data_tests: [not_null]
-      - name: activity_subtype
-        data_type: varchar
-        data_tests: [not_null]
-      - name: testing_window
-        data_type: varchar
-        data_tests:
-          - not_null
-          - accepted_values:
-              arguments:
-                values: [Fall, Winter]
-      - name: score
-        data_type: double
-        data_tests:
-          - not_null
-          - dbt_utils.accepted_range:
-              arguments:
-                min_value: 0
-                max_value: 100
-          - elementary.column_anomalies:
-              name: activities_zero_score_spike
-              arguments:
-                <<: *daily
-                column_anomalies: [zero_percent]
-                anomaly_direction: spike
-                dimensions: [zone, activity_type, activity_subtype]
-              config:
-                severity: warn
-                store_failures: true
-      - name: completed_at
-        data_type: timestamp with time zone
-        data_tests: [not_null]
-      - name: loaded_at
-        data_type: timestamp with time zone
-        data_tests: [not_null]
-      - name: updated_at
-        data_type: timestamp with time zone
-        data_tests: [not_null]
-      - name: first_arrived_at
-        data_type: timestamp
-        data_tests: [not_null]
-      - name: is_selected
-        data_type: boolean
-        data_tests: [not_null]
+    - not_null
+    - unique
+  - name: activity_id
+    data_type: varchar
+    data_tests:
+    - not_null
+  - name: zone
+    data_type: integer
+    data_tests:
+    - not_null
+    - accepted_values:
+        arguments:
+          values:
+          - 1
+          - 2
+          quote: false
+  - name: activity_type
+    data_type: varchar
+    data_tests:
+    - not_null
+  - name: activity_subtype
+    data_type: varchar
+    data_tests:
+    - not_null
+  - name: testing_window
+    data_type: varchar
+    data_tests:
+    - not_null
+    - accepted_values:
+        arguments:
+          values:
+          - Fall
+          - Winter
+  - name: score
+    data_type: double
+    data_tests:
+    - not_null
+    - dbt_utils.accepted_range:
+        arguments:
+          min_value: 0
+          max_value: 100
+    - elementary.column_anomalies:
+        name: activities_zero_score_spike
+        arguments:
+          timestamp_column: updated_at
+          time_bucket: &id001
+            period: day
+            count: 1
+          training_period: &id002
+            period: day
+            count: 14
+          detection_period: &id003
+            period: day
+            count: 1
+          anomaly_sensitivity: 3
+          exclude_detection_period_from_training: true
+          column_anomalies:
+          - zero_percent
+          anomaly_direction: spike
+          dimensions:
+          - zone
+          - activity_type
+          - activity_subtype
+        config:
+          severity: warn
+          store_failures: true
+  - name: completed_at
+    data_type: timestamp with time zone
+    data_tests:
+    - not_null
+  - name: loaded_at
+    data_type: timestamp with time zone
+    data_tests:
+    - not_null
+  - name: updated_at
+    data_type: timestamp with time zone
+    data_tests:
+    - not_null
+  - name: first_arrived_at
+    data_type: timestamp
+    data_tests:
+    - not_null
+  - name: is_selected
+    data_type: boolean
+    data_tests:
+    - not_null
+  data_tests:
+  - dbt_utils.expression_is_true:
+      name: activities_valid_type_and_subtype
+      arguments:
+        expression: (activity_type = 'quiz' and activity_subtype in ('A', 'B')) or
+          (activity_type = 'practice' and activity_subtype in ('C', 'D'))
+  - dbt_utils.expression_is_true:
+      name: activities_timestamp_order
+      arguments:
+        expression: completed_at <= loaded_at and loaded_at <= updated_at
+  - elementary.volume_anomalies:
+      name: activities_volume_drop
+      arguments:
+        timestamp_column: updated_at
+        time_bucket: *id001
+        training_period: *id002
+        detection_period: *id003
+        anomaly_sensitivity: 3
+        exclude_detection_period_from_training: true
+        anomaly_direction: drop
+      config:
+        severity: warn
+        store_failures: true
+  - elementary.dimension_anomalies:
+      name: activities_mix_change
+      arguments:
+        timestamp_column: updated_at
+        time_bucket: *id001
+        training_period: *id002
+        detection_period: *id003
+        anomaly_sensitivity: 3
+        exclude_detection_period_from_training: true
+        dimensions:
+        - zone
+        - activity_type
+        - activity_subtype
+        anomaly_direction: both
+      config:
+        severity: warn
+        store_failures: true

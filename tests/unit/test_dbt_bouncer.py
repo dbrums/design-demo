@@ -17,10 +17,12 @@ MISSING_PREDICATE = "must use cyber_dbt.selected_load_predicate"
     [
         ([EVENTS], False, [], None),
         ([EVENTS, SELECTOR], True, [PREDICATE], None),
+        ([EVENTS, LOADS, SELECTOR], True, [PREDICATE], None),
         ([EVENTS], True, [], MISSING_PREDICATE),
         ([EVENTS, SELECTOR], True, [], MISSING_PREDICATE),
         ([SELECTOR], False, [], INVALID_PARENTS),
-        ([EVENTS, LOADS], True, [PREDICATE], INVALID_PARENTS),
+        ([EVENTS, LOADS], True, [PREDICATE], MISSING_PREDICATE),
+        ([EVENTS, "source.example.other._dlt_loads"], False, [], INVALID_PARENTS),
         ([EVENTS, "source.example.raw.other"], False, [], INVALID_PARENTS),
         ([EVENTS, "model.example.selected_loads"], False, [], INVALID_PARENTS),
         ([EVENTS, "seed.example.reference"], False, [], INVALID_PARENTS),
