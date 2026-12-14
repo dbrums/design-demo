@@ -216,8 +216,9 @@ publication to reflect the complete current set of groups on each build.
   earliest successful arrival. Elementary groups the versions by their
   upstream update day. Any copy from a selected load qualifies a version for
   the current-state merge.
-- Prepare 21 supplemental days with about 500 activities per zone per day in
-  `activities_demo/fixtures/baseline/`. The pinned Elementary release defaults
+- Prepare 21 supplemental days from January 5–25, 2027, with about 500 activities
+  per zone per day in `activities_demo/fixtures/baseline/`. Batch 4 is dated
+  January 26. The pinned Elementary release defaults
   to seven training buckets. The supplemental history supplies a 14-day
   training window with the detection day held out.
 - Run `install-elementary --case=...` to add the dependency and configure
@@ -236,10 +237,10 @@ tests pass, and Oracle updates both existing reporting tables.
 Redelivery of an already-landed version preserves its first successful arrival
 and leaves the daily counts intact.
 
-Verified the score case in the live sequence against local Airflow and Oracle.
-The zone 2 quiz A zero-score rate reached 100% against a 2.6% baseline. The
-warning allowed publication, and the two Oracle outputs represented 24,999
-activities. The model regression test covers completed redelivery.
+All three January cases raised their expected warnings in dbt. In the score
+case, the zone 2 quiz A zero-score rate reached 100% against a 2.9% baseline.
+The earlier Airflow and Oracle rehearsal published 24,999 activities after
+the score warning. The model regression test covers completed redelivery.
 
 [Live walkthrough](../../demo-walkthrough.md#install-elementary-and-run-batch-4)
 

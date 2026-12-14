@@ -11,7 +11,13 @@ from invoke.exceptions import Exit
 from support.common.ingestion import run_ingest
 
 from activities_demo import tasks as demo_tasks
-from activities_demo.fixtures import FALL_QUIZ, QUIZ_1, QUIZ_3, prepare_fixtures
+from activities_demo.fixtures import (
+    ANOMALY_DAY,
+    FALL_QUIZ,
+    QUIZ_1,
+    QUIZ_3,
+    prepare_fixtures,
+)
 
 
 def rows(path):
@@ -100,7 +106,9 @@ def test_activities_fixtures_are_repeatable_and_keep_the_walkthrough_scenarios(
     ) == timedelta(hours=21)
 
     history = sorted((tmp_path / "baseline").glob("day-*.jsonl"))
-    assert len(history) == 21
+    assert [date.fromisoformat(path.stem.removeprefix("day-")) for path in history] == [
+        ANOMALY_DAY.date() - timedelta(days=days) for days in range(21, 0, -1)
+    ]
     cases = {
         path.parent.name: rows(path)
         for path in tmp_path.glob("anomalies/*/batch-0004.jsonl")
@@ -111,6 +119,11 @@ def test_activities_fixtures_are_repeatable_and_keep_the_walkthrough_scenarios(
         "mix": 1000,
     }
     assert {item["zone"] for item in cases["volume"]} == {1}
+    assert {
+        datetime.fromisoformat(item["updated_at"]).date()
+        for batch in cases.values()
+        for item in batch
+    } == {ANOMALY_DAY.date()}
     assert len(rows(tmp_path / "anomalies/volume/held-back.jsonl")) == 500
 
 

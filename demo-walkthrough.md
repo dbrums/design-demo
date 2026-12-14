@@ -108,7 +108,7 @@ All focus records are quizzes of subtype `A`.
 Quiz 3 uses GUID `82d9170b-2d7c-5e76-8ffb-8dd1a99799dd`. Quiz 4 is a
 different activity that shares Quiz 1's GUID. The example in Batch 4 uses
 GUID `543b807d-06b5-50ef-9e5d-c87a9ee5e0c9`. Times are UTC. November and December dates
-are in 2026, and February dates are in 2027.
+are in 2026, and January dates are in 2027.
 
 | Step | Batch(es) processed | Zone | Activity | Window | Score | Completed | Loaded | Updated | Issue or change introduced |
 | --- | --- | --- | --- | --- | ---: | --- | --- | --- | --- |
@@ -118,7 +118,7 @@ are in 2026, and February dates are in 2027.
 | 2 | `batch-0002.jsonl` | 1 | Quiz 1 | Winter | 85.0 | Dec 1, 09:00 | Dec 1, 09:00 | Dec 2, 09:00 | Routine score correction. |
 | 2 | `batch-0002.jsonl` | 1 | Quiz 3 | Winter | 95.0 | Dec 1, 15:00 | Dec 2, 12:00 | Dec 2, 12:00 | Late upload from an offline tablet. |
 | 3 | `batch-0003.jsonl` | 2 | Quiz 4 | Winter | 60.0 | Dec 1, 11:00 | Dec 3, 09:00 | Dec 3, 09:00 | Legacy import reuses Quiz 1's GUID. |
-| 5 | `batch-0004.jsonl` | 2 | Example new quiz | Winter | 0.0 | Feb 5, 09:00 | Feb 5, 09:00 | Feb 5, 09:00 | In the score anomaly case, a scoring bug turns 80.0 into 0.0. |
+| 5 | `batch-0004.jsonl` | 2 | Example new quiz | Winter | 0.0 | Jan 26, 09:00 | Jan 26, 09:00 | Jan 26, 09:00 | In the score anomaly case, a scoring bug turns 80.0 into 0.0. |
 
 | Replay | Retained source batches processed |
 | --- | --- |
@@ -265,7 +265,7 @@ The supplemental days become part of the existing Oracle reporting tables.
 dlt records when the files actually landed for freshness, and Elementary
 groups versions by their upstream `updated_at` day.
 
-The dbt project sets Elementary's evaluation time to February 6, 2027, the
+The dbt project sets Elementary's evaluation time to January 27, 2027, the
 day after the fixture's anomaly date. Choose the variant before releasing
 Batch 4. The released JSONL files are immutable, so start a fresh rehearsal
 to show a different variant.
@@ -279,7 +279,7 @@ The score batch is fresh, the row count looks normal, and the scores pass
 the required range test. In the Airflow `transform` task, look for
 `activities_zero_score_spike`. The `publish` task still succeeds. Query
 `reporting.rpt_activities_by_zone` and `reporting.rpt_activity_score_summary`
-for February 5 in Oracle to show what was published. The stored Elementary
+for January 26 in Oracle to show what was published. The stored Elementary
 result is in the same `data_lake/activities.duckdb` used by the earlier runs.
 
 ```sql

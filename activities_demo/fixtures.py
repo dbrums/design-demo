@@ -16,7 +16,7 @@ ANOMALY_QUIZ = "543b807d-06b5-50ef-9e5d-c87a9ee5e0c9"
 
 WINTER_START = datetime(2026, 12, 1, tzinfo=UTC)
 FIRST_DAY = WINTER_START + timedelta(hours=9)
-ANOMALY_DAY = datetime(2027, 2, 5, 9, tzinfo=UTC)
+ANOMALY_DAY = datetime(2027, 1, 26, 9, tzinfo=UTC)
 ACTIVITY_KINDS = (("quiz", "A"), ("quiz", "B"), ("practice", "C"), ("practice", "D"))
 
 type Activity = dict[str, str | int | float]
