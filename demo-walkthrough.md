@@ -52,7 +52,7 @@ flowchart LR
 ```
 
 A Python script generates all the numbered JSONL batches ahead of time and
-stores them in `data_lake/demo/activities/fixtures/`. Rehearse with those
+stores them in `activities_demo/fixtures/`. Rehearse with those
 files and reuse them for the live demo. Steps that ingest new data copy their
 batches, such as `batch-0001.jsonl`, into `activities_source_data/` under their
 original filenames. The rows stand in for what the replicas would expose in
@@ -129,7 +129,9 @@ are in 2026 and January and February dates are in 2027.
 Each normal batch has 1,000 records, with 500 per zone including the focus
 records. Fill the rest with ordinary activities using unique GUIDs, all four
 valid type and subtype pairs, and varied scores and completion times. Use
-background rows from several batches for Testgen and fg-data-profiling.
+the staging rows from Batches 1–3 for Testgen and fg-data-profiling. The
+profiling task lands those batches through dlt and builds
+`staging.stg_activities` in a separate developer-local DuckDB database.
 Filter the live activity queries to the focus GUIDs.
 
 ## Walkthrough
@@ -195,9 +197,9 @@ the new key's uniqueness and non-null values. Point the demo pipeline at a
 fresh DuckDB file and a clean Oracle table under the new key. Pass the three
 dlt load IDs to `replay`, including the completed load from the failed run.
 Invoke checks the dlt completion markers and sends the supplied IDs to dbt.
-The replay switches to the `zone_winter` model, uses
-`activities_by_zone.duckdb`, and publishes to
-`reporting.rpt_activities_by_zone` after the required tests pass.
+The task deploys the corrected SQL into the rehearsal project, archives the
+original DuckDB file, and rebuilds at the configured database path. The
+required tests pass before publication to `reporting.rpt_activities_by_zone`.
 
 ```sh
 uv run --locked invoke -c demo_tasks replay \
@@ -227,8 +229,8 @@ order by activity_id, zone;
 ### Replay Batch 1 to add the Fall results
 
 After the full rebuild, Learning Analytics asks to compare Fall and Winter.
-`replay-stale` switches to the `zone_all` model and keeps the revised key and
-`testing_window` column. Batch 1 is the only load with Fall records. Pass its
+`replay-stale` deploys the SQL without the Winter filter and keeps the revised
+key and `testing_window` column. Batch 1 is the only load with Fall records. Pass its
 dlt load ID to replay it alone against the rebuilt demo DuckDB and publish
 the result to the same Oracle table.
 
@@ -251,6 +253,10 @@ show how its pandas `groupby` counts activities and averages their current
 scores by UTC completion date, zone, and testing window. The SQL reporting
 model applies the publication contract over that result.
 [Python model](airflow/dags/support/activities/dbt/models/intermediate/int_activity_score_summary.py)
+
+Open the dashboard exposure in the dbt project to show that Learning
+Analytics owns the dashboard and that it depends on both reporting models.
+[Dashboard exposure](airflow/dags/support/activities/dbt/models/reporting/_reporting__exposures.yml)
 
 Reprocess the same Batches 1–3 to build the detail and summary together.
 Use the same load IDs from the recovery replay.
@@ -276,21 +282,25 @@ Start with the score distribution case.
 uv run --locked --env-file .env invoke -c demo_tasks anomaly --case=score
 ```
 
-Invoke lands the same 21 prepared days for each case, builds the starting
-DuckDB state, and releases that case's `batch-0004.jsonl` into the Activities
-DAG. dlt records the actual completion times for freshness. The demo maps
-those loads to the prepared arrival times for Elementary and evaluates them
-on February 6, 2027. Each case rebuilds its own local workspace and clears the
-two anomaly-only Oracle targets before running. The prior walkthrough's
-detail and summary are available under their original names.
+Use the separate monitoring workspace described below. Invoke stages the
+21 supplemental days from `activities_demo/fixtures/baseline/` alongside the
+selected `batch-0004.jsonl`, then runs the same DAG. dlt records the actual
+completion time for freshness. Elementary groups the delivered versions by
+their upstream `updated_at` day. The monitoring project sets Elementary's
+evaluation time to February 6, 2027 using its standard configuration. Each
+case starts with a clean monitoring database, dlt cursor, and Oracle targets.
+
+Three daily batches give only two training buckets when the detection day is
+held out. Elementary defaults to seven training buckets. The supplemental
+files let the demo use a 14-day training window at that default.
+[Elementary defaults](https://github.com/elementary-data/dbt-data-reliability/blob/0.26.1/macros/edr/system/system_utils/get_config_var.sql)
 
 The score batch is fresh, the row count looks normal, and the scores pass
 the required range test. In the Airflow `transform` task, look for
 `activities_zero_score_spike`. The `publish` task still succeeds. Query
 `reporting.rpt_activities_anomaly` and `reporting.rpt_activity_score_anomaly`
 in Oracle to show what was published. The stored Elementary result is in the
-case DuckDB file at
-`data_lake/demo/activities/state/anomaly/score/activities.duckdb`.
+monitoring workspace's `data_lake/activities.duckdb`.
 
 ```sql
 select bucket_start, value as zero_percent, average as baseline_zero_percent
@@ -301,9 +311,7 @@ from dbt_test__audit.activities_zero_score_spike;
 | --- | --- | --- |
 | **`score`** | A scoring release in zone 2 drops the fractional part before converting scores to a percentage. A student with 8 correct answers out of 10 receives 0.0 instead of 80.0. | Compare score distributions for zone 2 quiz A before and after the release. The same number of records arrive and every score is in range. Show the jump in zero scores that triggers Elementary's `zero_percent` warning and the drop in the analysts' average. |
 | **`volume`** | The zone 2 replica was paused during maintenance and left paused. The primary keeps saving activities and the replica still serves queries against its older data. | Copy in the prepared batch with only zone 1's 500 rows. Overall freshness passes while Elementary flags the drop from about 1,000 to 500. Show the held-back zone 2 records in the prepared fixtures. |
-| **`lag`** | The zone 2 replica falls behind and catches up before the end of the day. The usual number of rows arrive, several hours late. | Copy in the prepared batch with the usual number of rows and earlier `updated_at` values for zone 2. Have dbt calculate the daily 95th percentile of the time from `updated_at` to first landing and Elementary monitor it by zone. Compare `completed_at` with `loaded_at` to measure the earlier delay from offline uploads. |
 | **`mix`** | A release labels practice subtype C as quiz subtype A. Both type and subtype pairs are valid and the total number of activities stays steady. | Show the counts by `activity_type` and `activity_subtype` within the affected zone. Elementary's dimension anomaly test catches the shift, and Learning Analytics can see why the quiz A average moved. |
-| **`corrections`** | A faulty regrade job changes far more existing scores than usual. | Monitor the daily share of newly landed records that revise a previously seen activity. A planned regrade can produce the same spike, so the warning gives the team a reason to investigate. |
 
 Run these checks as warnings. The earlier ID audit stopped publication when
 the reporting key was invalid.
@@ -322,6 +330,9 @@ uv sync --locked
 uv sync --project airflow --locked
 uv run --locked dbt deps --project-dir airflow/dags/support/activities/dbt
 uv run --locked dbt deps --project-dir tooling/activities_demo/dbt_profile
+export ACTIVITIES_WORKSPACE="$PWD"
+export ACTIVITIES_DBT_PROJECT_DIR="$ACTIVITIES_WORKSPACE/activities_demo/project"
+uv run --locked invoke -c demo_tasks prepare
 export AIRFLOW_HOME="$PWD/airflow/.airflow-home"
 export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
 export AIRFLOW__CORE__LOAD_EXAMPLES=False
@@ -348,12 +359,30 @@ docker compose exec -T oracle sqlplus -s '/ as sysdba' \
   < oracle/migrations/011_create_activities_anomaly_targets.sql
 ```
 
-Use the same Airflow configuration in the terminal running Invoke. To keep
-the rehearsal in a separate directory, set `ACTIVITIES_WORKSPACE` to the
-same absolute path for Invoke and Airflow before starting either. List the
-available tasks with `uv run --locked invoke -c demo_tasks --list`.
+Use the same Airflow configuration, `ACTIVITIES_WORKSPACE`, and
+`ACTIVITIES_DBT_PROJECT_DIR` in the terminal running Invoke. The DAG defaults
+to the checked-in dbt project. The deployment above points it at a rehearsal
+copy whose SQL and configuration Invoke updates between completed runs.
+List the tasks with `uv run --locked invoke -c demo_tasks --list`.
 
-`prepare` writes the fixtures under `data_lake/demo/activities/fixtures/`.
+For monitoring, stop the main instance and start the same DAG with these
+settings in both terminals. The fixture directory points to the batches
+already prepared for the main rehearsal.
+
+```sh
+export ACTIVITIES_WORKSPACE="$PWD/activities_demo/monitoring"
+export ACTIVITIES_DBT_PROJECT_DIR="$ACTIVITIES_WORKSPACE/activities_demo/project"
+export ACTIVITIES_FIXTURES_DIR="$PWD/activities_demo/fixtures"
+export AIRFLOW_HOME="$ACTIVITIES_WORKSPACE/airflow"
+export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
+export AIRFLOW__CORE__LOAD_EXAMPLES=False
+```
+
+Run `uv run --locked invoke -c demo_tasks prepare` and start Airflow using
+the same `standalone` command above. Run the `anomaly` commands with the
+monitoring deployment active.
+
+`prepare` writes the fixtures under `activities_demo/fixtures/` by default.
 `run` releases one file to `activities_source_data/` and waits for its exact
 Airflow run. Land the files in numerical order. If waiting times out, run the
 same command to resume waiting. Open each exact run's `ingest` task log for
@@ -361,9 +390,9 @@ the dlt load IDs. Repeating a successfully landed file produces an empty
 load list there. If only Oracle publication fails, retry the failed publish task
 in that Airflow run to reuse its completed dbt build. Airflow audits the
 combined DuckDB state before merging changed rows into Oracle. Invoke writes
-the run result under `data_lake/demo/activities/state/runs/`. The DuckDB file
-and dbt build artifacts are under that same state directory. `profile` writes `activities.html`
-and `testgen.yml` under `data_lake/demo/activities/profiling/`.
+the run result under `activities_demo/state/runs/`. DuckDB and dbt artifacts
+are in `data_lake/`. `profile` writes `stg_activities.html` and `testgen.yml`
+under `activities_demo/profiling/`.
 For Batch 3, Invoke checks that Airflow marked the run failed and that the
 reporting GUID test was the only failed dbt check. Other failures still stop
 the rehearsal.
@@ -374,14 +403,14 @@ the same Activities tables and detail watermarks within the configured
 Oracle database.
 Use `reset --oracle` with the demo Oracle credentials for a fresh rehearsal
 after publishing. It clears the Activities tables and detail checkpoints,
-removes the released files, landing data, and DuckDB files for the main demo
-and the anomaly cases, and restores the initial GUID and Winter-only model.
+removes the released files, landing data, and DuckDB files for the active
+workspace, and restores the initial GUID and Winter-only model.
 Prepared fixtures remain available for reuse.
 [Invoke collection](demo_tasks.py)
 
 | Command | What to do or show |
 | --- | --- |
-| `uv run --locked invoke -c demo_tasks prepare` | Generate all walkthrough batches, the profiling sample, and the Elementary baseline and anomaly batches in the fixture folder before rehearsal. |
+| `uv run --locked invoke -c demo_tasks prepare` | Generate the numbered batches, the Elementary baseline, and the Batch 4 variants. Deploy the initial rehearsal project. |
 | `uv run --locked --env-file .env invoke -c demo_tasks reset --oracle` | Clear the demo source, dlt state, landing area, DuckDB, and Activities Oracle data and watermark. Reuse the prepared fixtures. |
 | `uv run --locked invoke -c demo_tasks scaffold` | Show the Copier scaffold in a scratch directory. |
 | `uv run --locked invoke -c demo_tasks profile` | Open the fg-data-profiling report and review Testgen's suggestions. |
@@ -391,11 +420,9 @@ Prepared fixtures remain available for reuse.
 | `uv run --locked invoke -c demo_tasks replay --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"` | Switch to the zone key, rebuild from Batches 1–3 with the Winter-only filter, and query `reporting.rpt_activities_by_zone`. |
 | `uv run --locked invoke -c demo_tasks replay-stale --load-id="$BATCH1_LOAD_ID"` | Include both windows and replay Batch 1 against the rebuilt DuckDB. Query the revised table for the Fall quiz at 76.0 and Quiz 1 at 85.0. |
 | `uv run --locked invoke -c demo_tasks replay --with-aggregate --load-ids="$BATCH1_LOAD_ID,$BATCH2_LOAD_ID,$BATCH3_LOAD_ID"` | Enable the Python model, replay Batches 1–3 with both windows, and publish the detail and score summary. The summary stays enabled for later runs until reset. |
-| `uv run --locked --env-file .env invoke -c demo_tasks anomaly --case=score` | Start from the prepared history and copy in Batch 4 for the selected case. The other cases are `volume`, `lag`, `mix`, and `corrections`. |
+| `uv run --locked --env-file .env invoke -c demo_tasks anomaly --case=score` | In the monitoring deployment, load the baseline and the selected Batch 4. The other cases are `volume` and `mix`. |
 
-For Elementary, seed 21 normal days with distinct simulated load completion
-dates and roughly 500 newly landed records per zone each day. Vary the daily
-counts, score distributions, activity mix, landing delays, and correction
-rates. Evaluate each scenario after the expected delivery window. Count each
-`(zone, activity_id, updated_at)` once on its first successful landing day so
-a retry or replay leaves the training history intact.
+The monitoring fixtures contain 21 upstream update days with roughly 500
+versions per zone each day. Staging keeps each
+`(zone, activity_id, updated_at)` version once, so a redelivery of the same
+version leaves the daily counts intact.

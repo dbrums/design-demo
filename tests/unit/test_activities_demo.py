@@ -46,9 +46,8 @@ def test_activities_fixtures_are_repeatable_and_keep_the_walkthrough_scenarios(
         late["completed_at"]
     ) == timedelta(hours=21)
 
-    history = sorted((tmp_path / "history").glob("day-*.jsonl"))
+    history = sorted((tmp_path / "baseline").glob("day-*.jsonl"))
     assert len(history) == 21
-    last_day_keys = {(item["zone"], item["activity_id"]) for item in rows(history[-1])}
     cases = {
         path.parent.name: rows(path)
         for path in tmp_path.glob("anomalies/*/batch-0004.jsonl")
@@ -56,20 +55,10 @@ def test_activities_fixtures_are_repeatable_and_keep_the_walkthrough_scenarios(
     assert {case: len(batch) for case, batch in cases.items()} == {
         "score": 1000,
         "volume": 500,
-        "lag": 1000,
         "mix": 1000,
-        "corrections": 1000,
     }
     assert {item["zone"] for item in cases["volume"]} == {1}
     assert len(rows(tmp_path / "anomalies/volume/held-back.jsonl")) == 500
-    assert (
-        sum(
-            (item["zone"], item["activity_id"]) in last_day_keys
-            for item in cases["corrections"]
-        )
-        == 300
-    )
-    assert len(rows(tmp_path / "profiling/activities.jsonl")) == 2000
 
 
 def test_activities_ingest_advances_by_filename_and_marks_completed_loads(

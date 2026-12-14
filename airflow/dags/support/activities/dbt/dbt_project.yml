@@ -15,7 +15,6 @@ vars:
 models:
   elementary:
     +schema: elementary
-    +enabled: "{{ env_var('ACTIVITIES_MODEL', 'guid_winter') == 'anomaly' }}"
   cyber_dbt:
     selected_loads:
       +enabled: true
@@ -28,14 +27,8 @@ models:
     intermediate:
       +schema: intermediate
       +materialized: table
-      int_activity_score_summary:
-        +enabled: "{{ env_var('ACTIVITIES_MODEL', 'guid_winter') in ['zone_all_with_aggregate', 'anomaly'] }}"
-      int_activity_arrival_metrics:
-        +enabled: "{{ env_var('ACTIVITIES_MODEL', 'guid_winter') == 'anomaly' }}"
     reporting:
       +schema: reporting
       +materialized: table
-      rpt_activity_score_summary:
-        +enabled: "{{ env_var('ACTIVITIES_MODEL', 'guid_winter') in ['zone_all_with_aggregate', 'anomaly'] }}"
-      rpt_activity_arrival_metrics:
-        +enabled: "{{ env_var('ACTIVITIES_MODEL', 'guid_winter') == 'anomaly' }}"
+      rpt_activities:
+        +alias: rpt_activities_by_zone

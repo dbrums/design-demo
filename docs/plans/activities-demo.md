@@ -41,13 +41,13 @@ build-only replay examples explicitly set `publish: false`.
   activities DAG used throughout the walkthrough. Use the locked project and
   Airflow environments for their respective commands.
 - Generate deterministic numbered JSONL fixtures under
-  `data_lake/demo/activities/fixtures/`. Keep the walkthrough's GUIDs, scores,
+  `activities_demo/fixtures/`. Keep the walkthrough's GUIDs, scores,
   and UTC timestamps fixed. Give each normal batch 1,000 rows, including 500
   per zone. Fill the remaining rows with valid type and subtype pairs and
   varied scores and completion times. Batch 1 contains Fall and Winter,
   Batch 2 contains the correction and offline upload, and Batch 3 contains the
-  cross-zone GUID collision. Prepare Batch 4 variants and the profiling sample
-  separately.
+  cross-zone GUID collision. Keep Batch 4 variants and Elementary's supplemental
+  history beside the numbered batches.
 - Have each live step copy only its prepared file into `activities_source_data/`
   under the original filename. Publish the complete file to that folder in
   one rename so dlt sees a complete batch. Use the existing filename-cursor
@@ -95,9 +95,10 @@ At this checkpoint the Activities DAG ran ingestion only.
   Stamp accepted DuckDB inserts and updates with a fresh UTC
   `_last_updated_at`. The source `updated_at` orders activity versions, and the
   internal timestamp identifies changes for Oracle publication.
-- Add the `scaffold`, `profile`, and `conventions` Invoke tasks. Run Testgen and
-  fg-data-profiling on the prepared ordinary data. Rehearse a missing Oracle
-  merge key and the restored configuration with dbt-bouncer.
+- Add the `scaffold`, `profile`, and `conventions` Invoke tasks. Extract Batches
+  1–3 via dlt into developer-local landing and build `staging.stg_activities`
+  in a developer-local DuckDB database. Run Testgen and fg-data-profiling on
+  that relation. Rehearse a missing Oracle merge key with dbt-bouncer.
 
 **Review checkpoint** — Batch 1 lands both windows and publishes Winter scores
 for both zones, including Quiz 1 at 70.0 and Quiz 2 at 80.0. Batch 2 updates
@@ -136,21 +137,19 @@ missing Oracle merge key and passed all 97 checks after it was restored.
 - Derive one reporting key from `(zone, activity_id)`, assert its uniqueness
   and presence, and deploy a clean Oracle target under the revised key.
   Use a distinct target alias so its publication checkpoint starts clean.
-- While the demo DAG is idle, prepare a fresh DuckDB file for the same
-  pipeline. The shared replay selection identifies landed inputs, so the
-  recovery task prepares the empty database and points the demo build at it
-  explicitly. Pass the completed dlt load IDs for Batches 1–3 to `replay`
+- While the demo DAG is idle, archive its original DuckDB file so the same
+  pipeline can start with a fresh database at its configured path. Pass the
+  completed dlt load IDs for Batches 1–3 to `replay`
   with the Winter filter in place and publish to the revised Oracle target.
 - Remove the Winter filter and run `replay-stale` against the rebuilt DuckDB.
   Pass only the load ID for Batch 1, which contains the Fall records. Its older
   Winter score must reach the merge, where `merge_update_condition` protects the
   newer row. The newly inserted Fall row gets a fresh publication timestamp
   and the same run publishes it to Oracle.
-- Prepare the filter and key changes as versioned demo model configurations.
-  Apply them between completed runs and let reset restore the initial version.
-  The common DAG currently takes its database path, dbt target, and selector
-  at construction, so verify any demo configuration switch before triggering
-  the next run.
+- Let Invoke deploy static SQL and YAML to the separate rehearsal project
+  between completed runs. The Airflow deployment keeps the same project
+  path, database path, and selector throughout. Reset restores the initial
+  project files.
 
 **Review checkpoint** — Batch 3 fails the intended audit. Recovery publishes
 Quiz 1 at 85.0, Quiz 2 at 80.0, Quiz 3 at 95.0, and Quiz 4 at 60.0. Quizzes 1
@@ -198,59 +197,37 @@ publication to reflect the complete current set of groups on each build.
 
 ## Phase 6. Demonstrate Elementary with Batch 4
 
-- Start with the score-distribution case. Evaluate the pinned Elementary
-  package on the project's DuckDB stack, using the existing pilot's fixed
-  evaluation-time approach. Run the warning alongside the activity and
-  aggregate models selected for publication.
-- Expose the successful load completion timestamps on the activity source
-  relation by joining the landed JSONL to `_dlt_loads` on load ID. Use one
-  staging model to keep each `(zone, activity_id, updated_at)` once, with its
-  earliest successful arrival. Project the `cyber_dbt` selected-load predicate
-  as a flag. A version qualifies for the current-state merge when any copy
-  came from a selected load. Elementary reads all retained versions. Verify
-  the staging source, version key, and selector with dbt-bouncer. Build daily
-  lag and correction summaries as SQL models included in the anomaly build.
-- Prepare 21 days of completed history with approximately 500 activities per
-  zone per day and realistic variation in the monitored metrics. Seed that
-  history into the demo anomaly workspace. Keep actual dlt completion markers
-  for load eligibility and source freshness. In the anomaly workspace, map
-  the known baseline load IDs and the single new Batch 4 delivery to their
-  prepared arrival times. Evaluate Elementary at a fixed date after Batch 4.
-  Confirm the same baseline and detection day on repeat runs.
-- Implement the `anomaly --case=...` task from the cases below. Stage one case
-  at a time. The variants share `batch-0004.jsonl`, so restore the prepared
-  anomaly workspace and its dlt cursor, history, and Oracle targets before
-  switching cases.
+- Keep Elementary's three staging tests in the checked-in project. Run the
+  warning alongside the activity and score summary models. Register both
+  reporting models with the Learning Analytics dashboard exposure.
+- Use dlt's actual load completions for load eligibility and freshness. Keep
+  each `(zone, activity_id, updated_at)` version once in staging with its
+  earliest successful arrival. Elementary groups the versions by their
+  upstream update day. Any copy from a selected load qualifies a version for
+  the current-state merge.
+- Prepare 21 supplemental days with about 500 activities per zone per day in
+  `activities_demo/fixtures/baseline/`. The pinned Elementary release defaults
+  to seven training buckets. The supplemental history supplies a 14-day
+  training window with the detection day held out.
+- Run `anomaly --case=...` in a separate deployment of the same static DAG.
+  Invoke stages the baseline and chosen variant for ordinary dlt extraction.
+  It sets Elementary's evaluation date in the deployed dbt configuration and
+  prepares fresh monitoring state and Oracle targets on each run.
 
 | Case | Signal to verify |
 | --- | --- |
 | `score` | Zone 2 quiz A has a spike in the percentage of zeros. Its row count is normal and every score is in range. |
 | `volume` | Zone 2 contributes zero rows and the total drops from about 1,000 to 500 even though the overall source is fresh. |
-| `lag` | Zone 2's daily 95th percentile time from source update to first landing rises while the total count stays near normal. |
 | `mix` | Practice C drops and quiz A rises in the affected zone while the total count stays near normal. |
-| `corrections` | The share of newly landed versions that revise an already-seen activity jumps. |
 
-**Review checkpoint** — The score case warns, required tests pass, and Oracle
-publication succeeds. Rehearse the other documented cases from the same
-baseline. A retry or replay preserves first-arrival counts and the baseline.
+**Review checkpoint** — Each case raises its expected warning, the required
+tests pass, and Oracle publishes both outputs to the monitoring targets.
+Redelivery of an already-landed version preserves its first successful arrival
+and leaves the daily counts intact.
 
-Verified in isolated Airflow and Oracle with Elementary 0.26.1. Each case
-landed the same 21 baseline days, raised its expected warning for February 5,
-2027, passed the required tests, and published the activity detail and score
-summary to the anomaly-only Oracle targets. dbt-bouncer passed all 209 checks.
-
-| Case | Observed in the rehearsal |
-| --- | --- |
-| Score | Zone 2 quiz A reached 100% zero scores against a 2.5% baseline. |
-| Volume | Arrivals fell from an average of 1,000 to 500. |
-| Lag | Zone 2's daily 95th-percentile lag rose from about 0.82 hours to 5.97 hours. |
-| Mix | Zone 2 quiz A rose to 231 against an average of about 127, and practice C fell to zero. Elementary flagged quiz A. |
-| Corrections | Zone 2's correction share reached 60% against a 2.67% baseline. |
-
-Replaying only the completed corrections load left the dlt completion markers,
-daily arrival counts, and stored Elementary warning unchanged. Redelivering an
-activity version under a new load ID also preserved its first arrival in the
-model regression test.
+Verified with a local Airflow and Oracle rehearsal. All three cases warned and
+published both outputs. The model regression test confirmed that redelivery
+preserves the version's first successful arrival.
 
 [Anomaly Oracle targets migration](../../oracle/migrations/011_create_activities_anomaly_targets.sql) ·
 [Existing Elementary pilot](../../tooling/inventory_anomaly/run.py)

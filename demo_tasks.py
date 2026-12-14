@@ -16,19 +16,25 @@ from invoke import task
 from invoke.exceptions import Exit
 
 from tooling.activities_demo.fixtures import prepare_fixtures, write_fixture
+from tooling.activities_demo.project import prepare_project
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DBT_PROJECT = PROJECT_ROOT / "airflow/dags/support/activities/dbt"
 PROFILE_PROJECT = PROJECT_ROOT / "tooling/activities_demo/dbt_profile"
 BIN = PROJECT_ROOT / ".venv/bin"
 WORKSPACE = Path(os.environ.get("ACTIVITIES_WORKSPACE", PROJECT_ROOT)).resolve()
-DEMO = WORKSPACE / "data_lake/demo/activities"
-FIXTURES = DEMO / "fixtures"
+DEMO = WORKSPACE / "activities_demo"
+FIXTURES = Path(os.environ.get("ACTIVITIES_FIXTURES_DIR", DEMO / "fixtures")).resolve()
+DEMO_PROJECT = DEMO / "project"
 STATE = DEMO / "state"
 SOURCE = WORKSPACE / "activities_source_data"
-LANDING = WORKSPACE / "data_lake/landing/activities"
+DATA_LAKE = WORKSPACE / "data_lake"
+LANDING = DATA_LAKE / "landing/activities"
+DATABASE = DATA_LAKE / "activities.duckdb"
+DLT_STATE = DATA_LAKE / "dlt/activities"
+DBT_RUNS = DATA_LAKE / "dbt/activities_ingest"
 PENDING = STATE / "pending.json"
-MODEL_VERSION = STATE / "model_version"
+SCENE = STATE / "scene"
 DAG_ID = "activities_ingest"
 STEPS = ("0001", "0002", "0003")
 BATCHES = tuple(f"batch-{step}.jsonl" for step in STEPS)
@@ -113,10 +119,23 @@ def demo_runs() -> Iterator[dict]:
     return map(read_json, (STATE / "runs").glob("*.json"))
 
 
-def active_model() -> str:
-    return (
-        MODEL_VERSION.read_text().strip() if MODEL_VERSION.exists() else "guid_winter"
-    )
+def current_scene() -> str:
+    return SCENE.read_text().strip() if SCENE.exists() else "initial"
+
+
+def deploy_scene(scene: str) -> None:
+    prepare_project(DBT_PROJECT, DEMO_PROJECT, scene)
+    STATE.mkdir(parents=True, exist_ok=True)
+    SCENE.write_text(scene + "\n", encoding="utf-8")
+
+
+def check_deployment() -> None:
+    configured = os.environ.get("ACTIVITIES_DBT_PROJECT_DIR")
+    if not configured or Path(configured).resolve() != DEMO_PROJECT:
+        raise Exit(f"Set ACTIVITIES_DBT_PROJECT_DIR={DEMO_PROJECT} in both terminals.")
+    source = os.environ.get("ACTIVITIES_SOURCE_DATA_DIR")
+    if source and Path(source).resolve() != SOURCE:
+        raise Exit(f"Set ACTIVITIES_SOURCE_DATA_DIR={SOURCE} in both terminals.")
 
 
 def transform_results(artifacts: list[Path]) -> list[dict]:
@@ -153,7 +172,7 @@ def require_idle() -> None:
         # Airflow may print diagnostic lines before the JSON array.
         payload = output[output.index("\n[") + 1 :] if "\n[" in output else output
         if json.loads(payload):
-            raise Exit(f"Wait for the {state} Activities run before replaying.")
+            raise Exit(f"Wait for the {state} Activities run to finish.")
 
 
 def dbt_command(
@@ -162,11 +181,12 @@ def dbt_command(
     project: Path,
     database: Path,
     target: Path,
+    landing: Path = LANDING,
 ) -> list[str]:
     return [
         "env",
         f"DUCKDB_PATH={database}",
-        f"DLT_LANDING_PATH={LANDING}",
+        f"DLT_LANDING_PATH={landing}",
         str(BIN / "dbt"),
         command,
         *args,
@@ -185,10 +205,12 @@ def dbt_command(
 
 @task
 def prepare(_context):
-    """Prepare the fixed JSONL batches, profiling sample and anomaly fixtures."""
+    """Prepare the JSONL batches and deploy the initial demo project."""
     with demo_lock():
         try:
             prepare_fixtures(FIXTURES)
+            if not DEMO_PROJECT.is_dir():
+                deploy_scene(current_scene())
         except ValueError as exc:
             raise Exit(str(exc)) from exc
     print(f"Fixtures ready at {FIXTURES}")
@@ -197,11 +219,9 @@ def prepare(_context):
 @task(help={"oracle": "Also clear the Activities Oracle tables and watermarks"})
 def reset(_context, oracle=False):
     """Clear the activities source, landing and run state for a fresh rehearsal."""
+    check_deployment()
     with demo_lock():
-        if PENDING.exists():
-            run_id = read_json(PENDING)["run_id"]
-            if dag_state(run_id) in ("queued", "running"):
-                raise Exit(f"Airflow run {run_id} is still active.")
+        require_idle()
         if oracle:
             from airflow.dags.support.common.oracle import (
                 OracleSettings,
@@ -229,9 +249,13 @@ def reset(_context, oracle=False):
                         if cursor.fetchone():
                             cursor.execute(f"DELETE FROM {table}")
                 connection.commit()
-        for directory in (SOURCE, LANDING, STATE):
+        for directory in (SOURCE, LANDING, DLT_STATE, DBT_RUNS, STATE):
             if directory.exists():
                 shutil.rmtree(directory)
+        for database in (DATABASE, DATA_LAKE / "activities-before-key-fix.duckdb"):
+            database.unlink(missing_ok=True)
+            database.with_suffix(".duckdb.wal").unlink(missing_ok=True)
+        deploy_scene("initial")
     print(f"Activities working state cleared. Fixtures are at {FIXTURES}")
 
 
@@ -268,27 +292,39 @@ def scaffold(_context):
 
 @task
 def profile(_context):
-    """Profile the prepared sample with Testgen and fg-data-profiling."""
-    import duckdb
+    """Profile the developer's staging table with Testgen and fg-data-profiling."""
+    from tooling.activities_demo.anomalies import land_local_batches
 
-    sample = FIXTURES / "profiling/activities.jsonl"
-    if not sample.is_file():
-        raise Exit("Run prepare to generate the profiling sample.")
+    batches = [FIXTURES / name for name in BATCHES]
+    if not all(path.is_file() for path in batches):
+        raise Exit("Run prepare to generate the numbered batches.")
     if not (PROFILE_PROJECT / "dbt_packages/testgen").is_dir():
         raise Exit(f"Run dbt deps --project-dir {PROFILE_PROJECT} to install Testgen.")
     with demo_lock():
         output = DEMO / "profiling"
         output.mkdir(exist_ok=True)
-        database = output / "sample.duckdb"
-        with duckdb.connect(str(database)) as connection:
-            connection.execute(
-                "create or replace table activity_sample as "
-                "select * from read_json_auto(?)",
-                [str(sample)],
-            )
+        scratch = DATA_LAKE / "activities_profile"
+        source = output / "source"
+        database = scratch / "activities.duckdb"
+        landing = scratch / "landing/activities"
+        land_local_batches(batches, source, scratch)
+        subprocess.run(
+            dbt_command(
+                "run",
+                "--select",
+                "+stg_activities",
+                "--vars",
+                json.dumps({"load_selection": {"activities": {"mode": "all"}}}),
+                project=DEMO_PROJECT,
+                database=database,
+                target=scratch / "dbt/staging",
+                landing=landing,
+            ),
+            check=True,
+        )
         suggestion = """{% do testgen.get_test_suggestions(
             api.Relation.create(
-                schema='main', identifier='activity_sample', type='table'),
+                schema='staging', identifier='stg_activities', type='table'),
             tests=['uniqueness', 'accepted_values', 'range', 'string_length']) %}"""
         testgen = dbt_command(
             "compile",
@@ -297,7 +333,8 @@ def profile(_context):
             suggestion,
             project=PROFILE_PROJECT,
             database=database,
-            target=output / "target",
+            target=scratch / "dbt/testgen",
+            landing=landing,
         )
         with (output / "testgen.yml").open("w", encoding="utf-8") as report:
             subprocess.run(testgen, check=True, stdout=report)
@@ -309,8 +346,10 @@ def profile(_context):
                 "--locked",
                 "--script",
                 str(PROJECT_ROOT / "tooling/profile_inventory.py"),
-                "--jsonl",
-                str(sample),
+                "--database",
+                str(database),
+                "--relation",
+                "staging.stg_activities",
                 "--output-dir",
                 str(output),
             ],
@@ -386,13 +425,6 @@ def run_step(action: str, conf: dict, timeout: int) -> None:
             raise Exit(
                 f"Resume {action} with the original load IDs for {pending['run_id']}."
             )
-        if (
-            conf.get("run_mode") == "replay"
-            and previous_conf["activities_model"] != conf["activities_model"]
-        ):
-            raise Exit(
-                f"Resume {action} with the original options for {pending['run_id']}."
-            )
         conf = previous_conf
     else:
         pending = {
@@ -413,10 +445,9 @@ def run_step(action: str, conf: dict, timeout: int) -> None:
         )
     outcome = wait_for_run(run_id, timeout)
     artifacts = sorted(
-        path for path in (STATE / "dbt" / run_id).glob("*/artifacts") if path.is_dir()
+        path for path in (DBT_RUNS / run_id).glob("*/artifacts") if path.is_dir()
     )
-    model_version = conf.get("activities_model", "guid_winter")
-    is_collision_step = batch == BATCHES[-1] and model_version == "guid_winter"
+    is_collision_step = batch == BATCHES[-1] and current_scene() == "initial"
     results = transform_results(artifacts) if is_collision_step else []
     expected_audit_failure = outcome == "failed" and guid_audit_failed(results)
     result_path = STATE / "runs" / f"{run_id}.json"
@@ -428,10 +459,6 @@ def run_step(action: str, conf: dict, timeout: int) -> None:
         "expected_audit_failure": expected_audit_failure,
     }
     write_json(result_path, result)
-    if outcome == "success" and conf.get("run_mode") == "replay":
-        temporary = MODEL_VERSION.with_suffix(".tmp")
-        temporary.write_text(model_version + "\n", encoding="utf-8")
-        temporary.replace(MODEL_VERSION)
     PENDING.unlink()
     print(json.dumps(result, indent=2))
     if batch:
@@ -447,7 +474,8 @@ def run_step(action: str, conf: dict, timeout: int) -> None:
         raise Exit(f"Batch 3 should fail the GUID audit. Check Airflow run {run_id}.")
     elif outcome == "failed":
         raise Exit(f"Check Airflow run {run_id} and its result at {result_path}.")
-    if case := conf.get("anomaly_case"):
+    if action.startswith("anomaly-"):
+        case = action.removeprefix("anomaly-")
         from tooling.activities_demo.anomalies import CASES
 
         warnings = [
@@ -460,7 +488,7 @@ def run_step(action: str, conf: dict, timeout: int) -> None:
         print(f"Elementary warned for {case}, and Oracle publication succeeded.")
 
 
-def replay_conf(load_ids: list[str], model: str) -> dict:
+def replay_conf(load_ids: list[str]) -> dict:
     import duckdb
 
     if not load_ids or not all(load_ids):
@@ -482,7 +510,6 @@ def replay_conf(load_ids: list[str], model: str) -> dict:
         raise Exit(f"No completed Activities loads for: {', '.join(sorted(missing))}.")
     return {
         "run_mode": "replay",
-        "activities_model": model,
         "load_selection": {
             "activities": {
                 "mode": "load_ids",
@@ -498,12 +525,13 @@ def run(_context, step, timeout=120):
     if step not in STEPS:
         raise Exit("Supply --step=0001, 0002 or 0003.")
     batch = f"batch-{step}.jsonl"
+    check_deployment()
     with demo_lock():
         previous = {run["batch"] for run in demo_runs() if run["outcome"] == "success"}
         for prior in BATCHES[: STEPS.index(step)]:
             if prior not in previous:
                 raise Exit(f"Run {prior} successfully first.")
-        run_step(batch, {"batch": batch, "activities_model": active_model()}, timeout)
+        run_step(batch, {"batch": batch}, timeout)
 
 
 @task(
@@ -514,98 +542,82 @@ def run(_context, step, timeout=120):
 )
 def replay(_context, load_ids, timeout=120, with_aggregate=False):
     """Rebuild and publish the supplied loads using the corrected zone key."""
+    check_deployment()
     with demo_lock():
-        model = active_model()
+        conf = replay_conf([load_id.strip() for load_id in load_ids.split(",")])
         if not PENDING.exists():
             require_idle()
-            if model == "guid_winter" and not any(
-                record.get("batch") == BATCHES[-1]
-                and record.get("expected_audit_failure")
-                for record in demo_runs()
-            ):
-                raise Exit(
-                    "Run step 0003 and confirm the GUID audit fails before replaying."
-                )
-        if with_aggregate:
-            model = "zone_all_with_aggregate"
-        elif model == "guid_winter":
-            model = "zone_winter"
-        run_step(
-            "replay",
-            replay_conf(
-                [load_id.strip() for load_id in load_ids.split(",")],
-                model,
-            ),
-            timeout,
-        )
+            scene = current_scene()
+            if scene == "initial":
+                if not any(
+                    record.get("batch") == BATCHES[-1]
+                    and record.get("expected_audit_failure")
+                    for record in demo_runs()
+                ):
+                    raise Exit(
+                        "Confirm the GUID audit fails in step 0003 before replaying."
+                    )
+                archive = DATA_LAKE / "activities-before-key-fix.duckdb"
+                if DATABASE.exists() and not archive.exists():
+                    DATABASE.replace(archive)
+                deploy_scene("key_repair")
+            if with_aggregate:
+                deploy_scene("python")
+        run_step("replay-with-aggregate" if with_aggregate else "replay", conf, timeout)
 
 
 @task(help={"load-id": "The completed dlt load ID for Batch 1"})
 def replay_stale(_context, load_id, timeout=120):
-    """Replay Batch 1 to publish Fall activities while retaining newer Winter scores."""
+    """Deploy the Fall filter change and replay just Batch 1."""
+    check_deployment()
     with demo_lock():
-        model = active_model()
-        if model == "guid_winter":
+        conf = replay_conf([load_id.strip()])
+        if current_scene() == "initial":
             raise Exit("Run replay successfully before replay-stale.")
         if not PENDING.exists():
             require_idle()
-        if model == "zone_winter":
-            model = "zone_all"
-        run_step("replay-stale", replay_conf([load_id.strip()], model), timeout)
+            if current_scene() == "key_repair":
+                if not any(
+                    item.get("action") == "replay" and item["outcome"] == "success"
+                    for item in demo_runs()
+                ):
+                    raise Exit("Run replay successfully before replay-stale.")
+                deploy_scene("fall")
+        run_step("replay-stale", conf, timeout)
 
 
-@task(help={"case": "score, volume, lag, mix or corrections"})
+@task(help={"case": "score, volume or mix"})
 def anomaly(_context, case="score", timeout=180):
-    """Land Batch 4 against a fresh history and publish with an Elementary warning."""
-    from tooling.activities_demo.anomalies import (
-        CASES,
-        clear_oracle_targets,
-        seed_history,
-    )
+    """Land the anomaly history and Batch 4 through the regular Activities DAG."""
+    from tooling.activities_demo.anomalies import CASES, clear_oracle_targets
 
+    check_deployment()
     if case not in CASES:
         raise Exit(f"Choose an anomaly case from {', '.join(CASES)}.")
     if timeout <= 0:
         raise Exit("Supply a positive --timeout.")
-    if not (DBT_PROJECT / "dbt_packages/elementary").is_dir():
-        raise Exit(f"Run dbt deps --project-dir {DBT_PROJECT} to install Elementary.")
-
     action = f"anomaly-{case}"
     with demo_lock():
-        if PENDING.exists():
-            pending = read_json(PENDING)
-            if pending.get("action") != action:
-                raise Exit(f"Resume the pending run for {pending.get('action')} first.")
-        else:
+        if not PENDING.exists():
+            if WORKSPACE == PROJECT_ROOT or any(
+                run.get("batch") for run in demo_runs()
+            ):
+                raise Exit(
+                    "Use a separate Activities workspace for anomaly rehearsals."
+                )
             require_idle()
             fixture = FIXTURES / "anomalies" / case / "batch-0004.jsonl"
-            if not fixture.is_file():
+            history = sorted((FIXTURES / "baseline").glob("day-*.jsonl"))
+            if not fixture.is_file() or not history:
                 raise Exit("Run prepare to generate the anomaly fixtures.")
-            clock = read_json(FIXTURES / "history/clock.json")
-            pending = {
-                "action": action,
-                "run_id": f"activities-{action}-{uuid4().hex}",
-                "conf": {
-                    "activities_model": "anomaly",
-                    "anomaly_case": case,
-                    "anomaly_evaluate_at": clock["evaluate_at"],
-                    "anomaly_arrived_at": clock["batch_4_arrival"],
-                },
-            }
-            write_json(PENDING, pending)
-
-        run_id = pending["run_id"]
-        if dag_state(run_id) == "None":
-            workspace = STATE / "anomaly" / case
-            prepared = workspace / run_id
-            if not prepared.exists():
-                if workspace.exists():
-                    shutil.rmtree(workspace)
-                seed_history(workspace, FIXTURES, DBT_PROJECT)
-                shutil.copyfile(
-                    FIXTURES / "anomalies" / case / "batch-0004.jsonl",
-                    workspace / "source/batch-0004.jsonl",
-                )
-                prepared.touch()
+            deploy_scene("monitoring")
             clear_oracle_targets()
-        run_step(action, pending["conf"], timeout)
+            for directory in (SOURCE, LANDING, DLT_STATE):
+                if directory.exists():
+                    shutil.rmtree(directory)
+            DATABASE.unlink(missing_ok=True)
+            DATABASE.with_suffix(".duckdb.wal").unlink(missing_ok=True)
+            SOURCE.mkdir(parents=True)
+            for file in [*history, fixture]:
+                shutil.copyfile(file, SOURCE / file.name)
+        run_step(action, {}, timeout)

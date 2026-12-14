@@ -15,7 +15,6 @@ def run_ingest(
     dataset_name: str,
     pipelines_dir: str | Path,
     source_dir: Path | None = None,
-    file_glob: str = "batch-[0-9][0-9][0-9][0-9].jsonl",
 ) -> LoadInfo:
     source_dir = source_dir or Path(os.environ["ACTIVITIES_SOURCE_DATA_DIR"])
     if not source_dir.is_dir():
@@ -24,7 +23,7 @@ def run_ingest(
         )
     files = filesystem(
         bucket_url=source_dir.resolve().as_uri(),
-        file_glob=file_glob,
+        file_glob="*.jsonl",
         incremental=dlt.sources.incremental("file_name", range_start="open"),
     )
     activities = (files | read_jsonl()).with_name("activities")

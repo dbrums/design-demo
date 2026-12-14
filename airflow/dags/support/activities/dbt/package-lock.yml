@@ -7,4 +7,4 @@ packages:
   - name: dbt_utils
     package: dbt-labs/dbt_utils
     version: 1.4.2
-sha1_hash: 89ba7c39d451e538437dc1afb33a1930795be819
+sha1_hash: 5ce65437dabe08948655e1e1837fc3e718c1df7f

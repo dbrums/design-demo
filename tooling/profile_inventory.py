@@ -31,7 +31,17 @@ def main() -> None:
         "--output-dir", type=Path, default=DATA_LAKE / "profiling/inventory"
     )
     parser.add_argument("--jsonl", type=Path, help="Profile a prepared JSONL sample")
+    parser.add_argument(
+        "--relation", help="Profile a relation from the DuckDB database"
+    )
     args = parser.parse_args()
+
+    if args.relation:
+        with duckdb.connect(str(args.database), read_only=True) as connection:
+            sample = connection.table(args.relation).df()
+        name = args.relation.rsplit(".", 1)[-1]
+        write_report(args.output_dir / f"{name}.html", args.relation, sample)
+        return
 
     if args.jsonl:
         with duckdb.connect() as connection:

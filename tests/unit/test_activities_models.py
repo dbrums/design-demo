@@ -16,6 +16,7 @@ from tooling.activities_demo.fixtures import (
     QUIZ_3,
     prepare_fixtures,
 )
+from tooling.activities_demo.project import prepare_project
 
 PROJECT = Path("airflow/dags/support/activities/dbt")
 
@@ -23,7 +24,8 @@ PROJECT = Path("airflow/dags/support/activities/dbt")
 def test_activities_keep_newer_versions_and_audit_guids_across_loads(
     tmp_path, monkeypatch, installed_dbt_project
 ):
-    project = installed_dbt_project(PROJECT)
+    canonical = installed_dbt_project(PROJECT)
+    project = tmp_path / "deployment"
     database = tmp_path / "activities.duckdb"
     landing = tmp_path / "landing"
     fixtures = tmp_path / "fixtures"
@@ -43,7 +45,8 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
         )["load_ids"]
         return load_id
 
-    def build(load_ids, *, expected=0, model="guid_winter", db=database):
+    def build(load_ids, *, expected=0, scene="initial", db=database):
+        prepare_project(canonical, project, scene)
         selection = {"activities": {"mode": "load_ids", "load_ids": load_ids}}
         result = subprocess.run(
             [
@@ -63,7 +66,6 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
             env={
                 **os.environ,
                 "DUCKDB_PATH": str(db),
-                "ACTIVITIES_MODEL": model,
                 "DLT_LANDING_PATH": str(landing / "activities"),
                 "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
             },
@@ -107,7 +109,7 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
     assert failed[0].startswith("test.activities.unique_rpt_activities_activity_pk.")
 
     rebuilt = tmp_path / "activities_by_zone.duckdb"
-    build([first, second, third], model="zone_winter", db=rebuilt)
+    build([first, second, third], scene="key_repair", db=rebuilt)
 
     def by_zone(activity_id):
         with duckdb.connect(str(rebuilt), read_only=True) as connection:
@@ -126,7 +128,7 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
     assert winter[0][2] != winter[1][2]
     assert by_zone(FALL_QUIZ) == []
 
-    build([first], model="zone_all", db=rebuilt)
+    build([first], scene="fall", db=rebuilt)
     assert by_zone(QUIZ_1) == winter
     [fall] = by_zone(FALL_QUIZ)
     assert fall[:2] == (1, 76.0)
@@ -140,7 +142,7 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
             """
         ).fetchone() == (0,)
 
-    build([first, second, third], model="zone_all_with_aggregate", db=rebuilt)
+    build([first, second, third], scene="python", db=rebuilt)
     manifest = json.loads((project / "target/manifest.json").read_text())["nodes"]
     results = json.loads((project / "target/run_results.json").read_text())["results"]
     successful_publications = {
@@ -192,6 +194,6 @@ def test_activities_keep_newer_versions_and_audit_guids_across_loads(
     before = quiz_versions()
     shutil.copyfile(fixtures / "batch-0001.jsonl", fixtures / "batch-0004.jsonl")
     redelivered = land(4)
-    build([redelivered], model="zone_all_with_aggregate", db=rebuilt)
+    build([redelivered], scene="python", db=rebuilt)
     assert quiz_versions() == [(70.0, before[0][1], True), (85.0, before[1][1], False)]
     assert by_zone(QUIZ_1) == winter

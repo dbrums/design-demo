@@ -21,9 +21,3 @@ models:
         description: Stable identifier for the completion date, zone, and testing window.
         data_type: varchar
         data_tests: [not_null, unique]
-  - name: int_activity_arrival_metrics
-    description: Daily arrival lag and share of records revising previously seen activities, by zone.
-    columns:
-      - name: activity_arrival_pk
-        data_type: varchar
-        data_tests: [not_null, unique]

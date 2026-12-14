@@ -1,7 +1,3 @@
-{% if activities_model_version() == 'anomaly' %}
-    {{ config(alias='rpt_activity_score_anomaly') }}
-{% endif %}
-
 select
     activity_score_summary_pk,
     cast(activity_date as date) as activity_date,

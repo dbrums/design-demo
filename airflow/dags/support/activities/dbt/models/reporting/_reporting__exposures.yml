@@ -1,0 +1,12 @@
+version: 2
+
+exposures:
+  - name: learning_activity_dashboard
+    type: dashboard
+    description: Learning Analytics dashboard for current activity results and daily score summaries in Oracle.
+    owner:
+      name: Learning Analytics
+      email: learning-analytics@example.com
+    depends_on:
+      - ref('rpt_activities')
+      - ref('rpt_activity_score_summary')

@@ -2,3 +2,5 @@ packages:
   - local: ../../common/dbt
   - package: elementary-data/elementary
     version: 0.26.1
+  - package: dbt-labs/dbt_utils
+    version: 1.4.2

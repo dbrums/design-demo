@@ -18,6 +18,7 @@ airflow/.venv/
 data_lake/
 inventory_source_data/
 activities_source_data/
+/activities_demo/
 airflow/dags/support/cwe/dbt/logs/
 airflow/dags/support/cwe/dbt/target/
 airflow/dags/support/cwe/dbt/dbt_packages/

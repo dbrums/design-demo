@@ -144,31 +144,18 @@ def prepare_fixtures(directory: Path) -> None:
             )
         write_rows(directory / name, rows)
 
-    write_rows(
-        directory / "profiling/activities.jsonl",
-        [
-            *ordinary("profiling", 1, 1000, FIRST_DAY, include_fall=True),
-            *ordinary("profiling", 2, 1000, FIRST_DAY, include_fall=True),
-        ],
-    )
     prepare_anomalies(directory)
 
 
 def prepare_anomalies(directory: Path) -> None:
-    arrival_times = {}
-    previous: list[Activity] = []
     for offset in range(21, 0, -1):
         day = ANOMALY_DAY - timedelta(days=offset)
         name = f"day-{day:%Y-%m-%d}.jsonl"
         count = 480 + (offset % 3) * 20
-        east = ordinary(name, 1, count, day)
-        west = ordinary(name, 2, count, day)
-        corrections = [revised(row, day) for row in previous[: 10 + offset % 8]]
         write_rows(
-            directory / "history" / name, east + corrections + west[len(corrections) :]
+            directory / "baseline" / name,
+            ordinary(name, 1, count, day) + ordinary(name, 2, count, day),
         )
-        arrival_times[name] = timestamp(day + timedelta(minutes=45 + offset % 12))
-        previous = west[len(corrections) :]
 
     east = ordinary("anomaly", 1, 500, ANOMALY_DAY)
     west = [
@@ -184,7 +171,6 @@ def prepare_anomalies(directory: Path) -> None:
             for row in west
         ],
         "volume": east,
-        "lag": east + ordinary("lag", 2, 500, ANOMALY_DAY - timedelta(hours=5)),
         "mix": east
         + [
             {**row, "activity_type": "quiz", "activity_subtype": "A"}
@@ -192,27 +178,7 @@ def prepare_anomalies(directory: Path) -> None:
             else row
             for row in west
         ],
-        "corrections": east
-        + [revised(row, ANOMALY_DAY) for row in previous[:300]]
-        + west[300:],
     }
     for case, rows in cases.items():
         write_rows(directory / "anomalies" / case / "batch-0004.jsonl", rows)
     write_rows(directory / "anomalies/volume/held-back.jsonl", west)
-    clock = {
-        "baseline_arrival_times": arrival_times,
-        "batch_4_arrival": timestamp(ANOMALY_DAY + timedelta(hours=1)),
-        "evaluate_at": timestamp(ANOMALY_DAY + timedelta(days=1)),
-    }
-    write_fixture(
-        directory / "history/clock.json", (json.dumps(clock, indent=2) + "\n").encode()
-    )
-
-
-def revised(row: Activity, when: datetime) -> Activity:
-    score = float(row["score"])
-    return {
-        **row,
-        "score": round(score - 5 if score >= 5 else score + 5, 1),
-        "updated_at": timestamp(when),
-    }
